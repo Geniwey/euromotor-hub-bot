@@ -21,7 +21,7 @@ from io import BytesIO
 # INTERRUPTOR MAESTRO Y LÍMITES DE CUENTA PARTICULAR (EDITABLES EN 5 SEGUNDOS)
 # ==============================================================================
 PAUSAR_PUBLICACIONES = False      # False = Sube 1 anuncio por ciclo (3/día) hasta llenar cupo Particular
-MAX_ANUNCIOS_ACTIVOS = 25         # Techo objetivo (si el límite inicial de eBay es menor, se adapta solo)
+MAX_ANUNCIOS_ACTIVOS = 25         # Techo simultáneo (con rotación 10d usa ~75 de los 150 gratis/mes)
 STOCK_POR_ANUNCIO = 1             # 1 ud. por anuncio para maximizar variedad de referencias dentro del cupo
 DIAS_PODA_SIN_VENTAS = 10         # Rotación rápida: si en 10 días no vende, libera hueco y mete otro producto
 
@@ -58,13 +58,29 @@ INFO_ALMACENES_UE = {
     "PL": {"nombre": "Polonia", "ubicacion": "Varsovia, Polonia", "cp": None, "dispatch": 3},
 }
 
-# Palabras bloqueadas por seguridad UE, homologación vial y protección de marca (VeRO)
+# Palabras obligatorias para garantizar que el producto de CJ sea realmente de automoción/moto
+PALABRAS_OBLIGATORIAS_MOTOR = {
+    "car", "cars", "auto", "automotive", "vehicle", "vehicles", "truck", "trucks", "suv",
+    "van", "motorcycle", "motorbike", "motorcycles", "moto", "scooter", "scooters",
+    "dashboard", "windshield", "windscreen", "trunk", "boot", "seat", "seats", "steering",
+    "tire", "tires", "tyre", "tyres", "wheel", "wheels", "visor", "bumper", "fender",
+    "rearview", "console", "headrest", "armrest", "pedal", "pedals", "gear", "shifter",
+    "sunshade", "sunshades", "cargo", "roof", "wiper", "wipers", "obd", "obd2",
+    "detailing", "microfiber", "valve", "saddlebag", "saddlebags", "handlebar", "handlebars",
+    "kickstand", "mudguard", "license", "plate", "towing", "tow", "garage"
+}
+
+# Palabras bloqueadas por seguridad UE, homologación vial, artículos ajenos al motor y VeRO
 PALABRAS_PROHIBIDAS_UE = {
     "magnet", "magnetic", "toy", "toys", "children", "child", "kids", "baby", "infant",
     "battery", "batteries", "lithium", "powerbank", "charger", "knife", "knives", "blade",
     "laser", "medical", "therapy", "massage", "massager", "supplement", "vitamin", "cream",
     "serum", "cosmetic", "perfume", "liquid", "oil", "cbd", "vape", "smoke", "weapon",
     "airbag", "helmet", "helmets", "brake", "brakes", "headlight", "xenon", "hid",
+    "bed", "beds", "bedding", "sheet", "sheets", "pillow", "curtain", "curtains", "sofa",
+    "couch", "kitchen", "baking", "pan", "tray", "trays", "clock", "watch", "watches",
+    "dress", "shirt", "shoes", "headphone", "headphones", "earphone", "earphones",
+    "pet", "pets", "dog", "cat", "garden", "plant", "flower",
     "lego", "disney", "marvel", "pokemon", "apple", "iphone", "samsung", "sony", "nike",
     "adidas", "gucci", "rolex", "dyson", "philips", "xiaomi", "bluetooth", "wifi",
     "bmw", "audi", "mercedes", "benz", "volkswagen", "vw", "ford", "toyota", "honda",
@@ -77,7 +93,8 @@ PALABRAS_PROHIBIDAS_UE = {
 # MÓDULO 0: AUTO-DETECCIÓN DE CREDENCIALES, MODELOS IA Y UTILIDADES
 # ==============================================================================
 def es_token_auth_n_auth(token):
-    return token.startswith("AgAAAA") or ("#r^1#" in token and len(token) < 600)
+    # Solo los tokens clásicos antiguos empiezan por AgAAAA; los OAuth v^1.1# deben canjearse
+    return token.startswith("AgAAAA")
 
 def verificar_formato_secretos():
     print(f"🔎 [Diagnóstico] EBAY_APP_ID len={len(EBAY_APP_ID)} | inicio={EBAY_APP_ID[:12]}...")
@@ -90,10 +107,10 @@ def obtener_token_ebay_vivo():
         return EBAY_STATIC_TOKEN
 
     if es_token_auth_n_auth(EBAY_REFRESH_TOKEN):
-        print("🔑 [Seguridad] Detectado Token permanente Auth'n'Auth de eBay.")
+        print("🔑 [Seguridad] Detectado Token clásico Auth'n'Auth de eBay.")
         return EBAY_REFRESH_TOKEN
 
-    if "#f^0#r^0#" in EBAY_REFRESH_TOKEN or len(EBAY_REFRESH_TOKEN) > 2200:
+    if "#f^0#r^0#" in EBAY_REFRESH_TOKEN or len(EBAY_REFRESH_TOKEN) > 1500:
         print("🔑 [Seguridad] Detectado User Access Token directo de eBay. Conectando...")
         return EBAY_REFRESH_TOKEN
 
@@ -110,9 +127,9 @@ def obtener_token_ebay_vivo():
         }
         try:
             res = requests.post(EBAY_OAUTH_URL, headers=headers, data=data, timeout=15)
-            if res.status_code == 200:
-                print("🔑 [Seguridad] Token de eBay renovado automáticamente con éxito (18 meses activo).")
-                return res.json().get("access_token")
+            if res.status_code == 200 and res.json().get("access_token"):
+                print("🔑 [Seguridad] Access Token OAuth de eBay generado con éxito desde Refresh Token (18 meses).")
+                return res.json()["access_token"]
             else:
                 print(f"⚠️ Error renovando token eBay ({res.status_code}): {res.text}")
         except Exception as e:
@@ -143,7 +160,7 @@ def obtener_token_publico_ebay():
 
 def obtener_modelo_groq_activo():
     if not GROQ_API_KEY:
-        return "openai/gpt-oss-120b"
+        return "llama-3.3-70b-versatile"
     try:
         res = requests.get(
             "https://api.groq.com/openai/v1/models",
@@ -155,8 +172,8 @@ def obtener_modelo_groq_activo():
             if not any(x in m["id"].lower() for x in ["whisper", "guard", "tts", "orpheus", "playai"])
         ]
         preferidos = [
-            "openai/gpt-oss-120b",
             "llama-3.3-70b-versatile",
+            "openai/gpt-oss-120b",
             "qwen/qwen3-32b",
             "openai/gpt-oss-20b",
             "llama-3.1-8b-instant"
@@ -170,7 +187,7 @@ def obtener_modelo_groq_activo():
             return disponibles[0]
     except Exception as e:
         print(f"⚠️ Aviso detectando modelos Groq: {e}")
-    return "openai/gpt-oss-120b"
+    return "llama-3.3-70b-versatile"
 
 GROQ_MODEL_ACTIVO = obtener_modelo_groq_activo()
 
@@ -199,12 +216,14 @@ def llamar_groq(system_prompt, user_prompt, json_mode=True):
     payload = {
         "model": GROQ_MODEL_ACTIVO,
         "temperature": 0.2,
-        "max_tokens": 2048,
+        "max_tokens": 3000,
         "messages": [
             {"role": "system", "content": system_prompt + instruccion_extra},
             {"role": "user", "content": user_prompt}
         ]
     }
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
 
     try:
         res = requests.post(url, headers=headers, json=payload, timeout=35).json()
@@ -530,11 +549,8 @@ def agente_6_datos_podar_catalogo():
 
             motivo_cierre = None
 
-            # 1. Rotación rápida cada 10 días si tiene 0 ventas para renovar catálogo a coste 0,00€
             if dias >= DIAS_PODA_SIN_VENTAS and vendidos == 0:
                 motivo_cierre = f"{DIAS_PODA_SIN_VENTAS} días sin ventas (rotando producto a coste 0€)"
-
-            # 2. Escudo anti-pérdidas y rotura de stock en CJ Dropshipping
             elif sku_txt and precio_ebay > 0 and CJ_ACCESS_TOKEN:
                 data_cj, vid_cj, coste_actual_cj = obtener_detalle_variante_cj(sku_txt)
                 if data_cj is not None:
@@ -757,12 +773,15 @@ def agente_4_pedidos_y_tracking_automatico():
 # ==============================================================================
 # AGENTE 1 (CAZADOR DE ACCESORIOS MOTOR UE): Busca en ES, FR y PL sin Alemania
 # ==============================================================================
-def es_producto_seguro_ue(titulo_en):
-    palabras = set(re.findall(r"[a-z]+", str(titulo_en).lower()))
-    return len(palabras.intersection(PALABRAS_PROHIBIDAS_UE)) == 0
+def es_producto_seguro_motor_ue(titulo_en):
+    palabras = set(re.findall(r"[a-z0-9]+", str(titulo_en).lower()))
+    if len(palabras.intersection(PALABRAS_PROHIBIDAS_UE)) > 0:
+        return False
+    # Exige que el título en inglés contenga al menos una palabra real de coche/moto
+    return len(palabras.intersection(PALABRAS_OBLIGATORIAS_MOTOR)) > 0
 
 def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, max_candidatos=6):
-    print("🔍 [Agente 1 - Radar Motor UE] Buscando accesorios de coche/moto en ES, FR y PL...")
+    print("🔍 [Agente 1 - Radar Motor UE] Buscando accesorios reales de coche/moto en ES, FR y PL...")
     headers_cj = {"CJ-Access-Token": CJ_ACCESS_TOKEN}
     lista_keywords = [
         "car organizer",
@@ -771,12 +790,14 @@ def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, max_candi
         "motorcycle holder",
         "car cover",
         "motorcycle cover",
-        "sunshade",
+        "car sunshade",
         "car storage",
         "car cleaning",
         "tire valve",
         "seat gap",
-        "cargo net"
+        "cargo net",
+        "windshield cover",
+        "handlebar bag"
     ]
     random.shuffle(lista_keywords)
     candidatos = []
@@ -799,7 +820,7 @@ def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, max_candi
             for prod in productos_lista:
                 pid = str(prod.get("pid") or "").strip()
                 titulo_en = str(prod.get("productNameEn") or "").strip()
-                if not pid or pid in vistos or not es_producto_seguro_ue(titulo_en):
+                if not pid or pid in vistos or not es_producto_seguro_motor_ue(titulo_en):
                     continue
 
                 if any(titulo_en.lower()[:25] in t for t in titulos_excluidos):
