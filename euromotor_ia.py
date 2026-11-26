@@ -58,34 +58,40 @@ INFO_ALMACENES_UE = {
     "PL": {"nombre": "Polonia", "ubicacion": "Varsovia, Polonia", "cp": None, "dispatch": 3},
 }
 
-# Palabras obligatorias para garantizar que el producto de CJ sea realmente de automoción/moto
+# Palabras obligatorias en título o categoría CJ para confirmar que es accesorio real de motor
 PALABRAS_OBLIGATORIAS_MOTOR = {
-    "car", "cars", "auto", "automotive", "vehicle", "vehicles", "truck", "trucks", "suv",
-    "van", "motorcycle", "motorbike", "motorcycles", "moto", "scooter", "scooters",
-    "dashboard", "windshield", "windscreen", "trunk", "boot", "seat", "seats", "steering",
-    "tire", "tires", "tyre", "tyres", "wheel", "wheels", "visor", "bumper", "fender",
-    "rearview", "console", "headrest", "armrest", "pedal", "pedals", "gear", "shifter",
-    "sunshade", "sunshades", "cargo", "roof", "wiper", "wipers", "obd", "obd2",
-    "detailing", "microfiber", "valve", "saddlebag", "saddlebags", "handlebar", "handlebars",
-    "kickstand", "mudguard", "license", "plate", "towing", "tow", "garage"
+    "car", "cars", "auto", "automobile", "automobiles", "automotive", "vehicle", "vehicles",
+    "truck", "trucks", "suv", "van", "motorcycle", "motorcycles", "motorbike", "motorbikes",
+    "moto", "scooter", "scooters", "bike", "bicycle", "dashboard", "windshield", "windscreen",
+    "trunk", "boot", "seat", "seats", "steering", "tire", "tires", "tyre", "tyres",
+    "wheel", "wheels", "visor", "bumper", "fender", "rearview", "mirror", "console",
+    "headrest", "armrest", "pedal", "pedals", "gear", "shifter", "sunshade", "sunshades",
+    "cargo", "roof", "wiper", "wipers", "obd", "obd2", "detailing", "microfiber",
+    "valve", "saddlebag", "saddlebags", "handlebar", "handlebars", "kickstand", "mudguard",
+    "license", "plate", "towing", "tow", "garage", "mount", "holder", "bracket", "organizer",
+    "cushion", "mat", "mats", "liner", "hook", "hanger", "freshener", "inflator", "gauge",
+    "cover", "covers", "gap", "filler", "cup", "ashtray", "trash", "keychain", "strap",
+    "straps", "net", "nets", "rack", "bag", "bags", "box", "storage", "towel", "sponge",
+    "brush", "wash", "washing", "wax", "polish", "repair", "tool", "tools"
 }
 
 # Palabras bloqueadas por seguridad UE, homologación vial, artículos ajenos al motor y VeRO
 PALABRAS_PROHIBIDAS_UE = {
-    "magnet", "magnetic", "toy", "toys", "children", "child", "kids", "baby", "infant",
-    "battery", "batteries", "lithium", "powerbank", "charger", "knife", "knives", "blade",
+    "toy", "toys", "children", "child", "kids", "baby", "infant", "doll",
+    "battery", "batteries", "lithium", "powerbank", "knife", "knives", "blade",
     "laser", "medical", "therapy", "massage", "massager", "supplement", "vitamin", "cream",
-    "serum", "cosmetic", "perfume", "liquid", "oil", "cbd", "vape", "smoke", "weapon",
+    "serum", "cosmetic", "perfume", "cbd", "vape", "smoke", "weapon", "gun",
     "airbag", "helmet", "helmets", "brake", "brakes", "headlight", "xenon", "hid",
-    "bed", "beds", "bedding", "sheet", "sheets", "pillow", "curtain", "curtains", "sofa",
-    "couch", "kitchen", "baking", "pan", "tray", "trays", "clock", "watch", "watches",
-    "dress", "shirt", "shoes", "headphone", "headphones", "earphone", "earphones",
-    "pet", "pets", "dog", "cat", "garden", "plant", "flower",
+    "bed", "beds", "bedding", "sheet", "sheets", "duvet", "curtain", "curtains", "sofa",
+    "couch", "kitchen", "baking", "pan", "cookware", "clock", "watch", "watches", "jewelry",
+    "ring", "necklace", "bracelet", "dress", "shirt", "tshirt", "pants", "jeans", "shoes",
+    "sneakers", "headphone", "headphones", "earphone", "earphones", "earbuds",
+    "pet", "pets", "dog", "cat", "garden", "flower", "makeup", "lipstick",
     "lego", "disney", "marvel", "pokemon", "apple", "iphone", "samsung", "sony", "nike",
-    "adidas", "gucci", "rolex", "dyson", "philips", "xiaomi", "bluetooth", "wifi",
+    "adidas", "gucci", "rolex", "dyson", "philips", "xiaomi",
     "bmw", "audi", "mercedes", "benz", "volkswagen", "vw", "ford", "toyota", "honda",
     "yamaha", "kawasaki", "ducati", "suzuki", "ktm", "vespa", "piaggio", "peugeot",
-    "renault", "seat", "cupra", "citroen", "opel", "nissan", "hyundai", "kia", "porsche",
+    "renault", "cupra", "citroen", "opel", "nissan", "hyundai", "kia", "porsche",
     "ferrari", "lamborghini", "tesla", "bosch", "brembo", "akrapovic", "michelin", "pirelli"
 }
 
@@ -93,7 +99,6 @@ PALABRAS_PROHIBIDAS_UE = {
 # MÓDULO 0: AUTO-DETECCIÓN DE CREDENCIALES, MODELOS IA Y UTILIDADES
 # ==============================================================================
 def es_token_auth_n_auth(token):
-    # Solo los tokens clásicos antiguos empiezan por AgAAAA; los OAuth v^1.1# deben canjearse
     return token.startswith("AgAAAA")
 
 def verificar_formato_secretos():
@@ -320,7 +325,7 @@ def consultar_envio_real_cj(vid, origen_ue, destino_ue="ES"):
     if not vid:
         return None, None
     try:
-        time.sleep(1.1)
+        time.sleep(1.0)
         url = "https://developers.cjdropshipping.com/api2.0/v1/logistic/freightCalculate"
         headers = {"CJ-Access-Token": CJ_ACCESS_TOKEN, "Content-Type": "application/json"}
         payload = {
@@ -457,7 +462,7 @@ def calcular_economia_blindada(coste_prod_real, envio_real_ue, mediana_competenc
 # ==============================================================================
 def obtener_detalle_variante_cj(pid):
     try:
-        time.sleep(1.1)
+        time.sleep(1.0)
         url = f"https://developers.cjdropshipping.com/api2.0/v1/product/query?pid={pid}"
         res = requests.get(url, headers={"CJ-Access-Token": CJ_ACCESS_TOKEN}, timeout=15).json()
         if not res.get("result"):
@@ -638,7 +643,7 @@ def agente_4_pedidos_y_tracking_automatico():
             if not sku_pid:
                 continue
 
-            time.sleep(1.1)
+            time.sleep(1.0)
             det_cj = requests.get(
                 f"https://developers.cjdropshipping.com/api2.0/v1/shopping/order/getOrderDetail?orderId={requests.utils.quote(order_id)}",
                 headers=headers_cj,
@@ -727,7 +732,7 @@ def agente_4_pedidos_y_tracking_automatico():
                 "products": [{"vid": vid, "quantity": cantidad}]
             }
 
-            time.sleep(1.1)
+            time.sleep(1.0)
             create_res = requests.post(
                 "https://developers.cjdropshipping.com/api2.0/v1/shopping/order/createOrderV2",
                 headers=headers_cj,
@@ -739,7 +744,7 @@ def agente_4_pedidos_y_tracking_automatico():
                 cj_order_id = str(create_res["data"])
                 pedidos_tramitados += 1
 
-                time.sleep(1.1)
+                time.sleep(1.0)
                 pay_res = requests.post(
                     "https://developers.cjdropshipping.com/api2.0/v1/shopping/order/payBalance",
                     headers=headers_cj,
@@ -773,11 +778,11 @@ def agente_4_pedidos_y_tracking_automatico():
 # ==============================================================================
 # AGENTE 1 (CAZADOR DE ACCESORIOS MOTOR UE): Busca en ES, FR y PL sin Alemania
 # ==============================================================================
-def es_producto_seguro_motor_ue(titulo_en):
-    palabras = set(re.findall(r"[a-z0-9]+", str(titulo_en).lower()))
+def es_producto_seguro_motor_ue(titulo_en, categoria_cj=""):
+    texto_completo = f"{titulo_en} {categoria_cj}".lower()
+    palabras = set(re.findall(r"[a-z0-9]+", texto_completo))
     if len(palabras.intersection(PALABRAS_PROHIBIDAS_UE)) > 0:
         return False
-    # Exige que el título en inglés contenga al menos una palabra real de coche/moto
     return len(palabras.intersection(PALABRAS_OBLIGATORIAS_MOTOR)) > 0
 
 def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, max_candidatos=6):
@@ -788,6 +793,7 @@ def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, max_candi
         "trunk organizer",
         "car holder",
         "motorcycle holder",
+        "phone mount",
         "car cover",
         "motorcycle cover",
         "car sunshade",
@@ -795,6 +801,7 @@ def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, max_candi
         "car cleaning",
         "tire valve",
         "seat gap",
+        "seat cushion",
         "cargo net",
         "windshield cover",
         "handlebar bag"
@@ -802,10 +809,11 @@ def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, max_candi
     random.shuffle(lista_keywords)
     candidatos = []
     vistos = set(skus_excluidos)
+    stats = {"revisados": 0, "filtro_motor": 0, "precio_fuera": 0, "sin_variante": 0, "margen_bajo": 0, "caro_vs_ebay": 0}
 
     for pais in ALMACENES_UE_PERMITIDOS:
         for kw in lista_keywords:
-            time.sleep(1.2)
+            time.sleep(1.0)
             url_cj = f"https://developers.cjdropshipping.com/api2.0/v1/product/list?countryCode={pais}&pageNum=1&pageSize=30&keyword={requests.utils.quote(kw)}"
             res_cj = requests.get(url_cj, headers=headers_cj, timeout=15).json()
             if not res_cj.get("result"):
@@ -820,7 +828,15 @@ def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, max_candi
             for prod in productos_lista:
                 pid = str(prod.get("pid") or "").strip()
                 titulo_en = str(prod.get("productNameEn") or "").strip()
-                if not pid or pid in vistos or not es_producto_seguro_motor_ue(titulo_en):
+                cat_cj = str(prod.get("categoryName") or "").strip()
+                if not pid or pid in vistos:
+                    continue
+
+                vistos.add(pid)
+                stats["revisados"] += 1
+
+                if not es_producto_seguro_motor_ue(titulo_en, cat_cj):
+                    stats["filtro_motor"] += 1
                     continue
 
                 if any(titulo_en.lower()[:25] in t for t in titulos_excluidos):
@@ -830,6 +846,7 @@ def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, max_candi
                 try:
                     coste_base = float(precio_raw)
                 except ValueError:
+                    stats["precio_fuera"] += 1
                     continue
 
                 try:
@@ -837,81 +854,91 @@ def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, max_candi
                 except (ValueError, TypeError):
                     listed_num = 0
 
-                if 2.0 <= coste_base <= 13.5:
-                    det_data, vid, coste_variante_max = obtener_detalle_variante_cj(pid)
-                    if not det_data or not vid:
-                        continue
-                    coste_prod_real = max(coste_base, coste_variante_max)
+                if not (1.2 <= coste_base <= 18.0):
+                    stats["precio_fuera"] += 1
+                    continue
 
-                    fotos = det_data.get("productImageSet") or [prod.get("productImage")]
-                    if isinstance(fotos, str):
-                        try:
-                            fotos = json.loads(fotos)
-                        except Exception:
-                            fotos = [prod.get("productImage")]
+                det_data, vid, coste_variante_max = obtener_detalle_variante_cj(pid)
+                if not det_data or not vid:
+                    stats["sin_variante"] += 1
+                    continue
+                coste_prod_real = max(coste_base, coste_variante_max)
 
-                    fotos_limpias = [f for f in fotos if isinstance(f, str) and f.startswith("http")][:12]
-                    if len(fotos_limpias) < 3:
-                        continue
+                fotos = det_data.get("productImageSet") or [prod.get("productImage")]
+                if isinstance(fotos, str):
+                    try:
+                        fotos = json.loads(fotos)
+                    except Exception:
+                        fotos = [prod.get("productImage")]
 
-                    envio_es, _ = consultar_envio_real_cj(vid, pais, "ES")
-                    envio_fr, _ = consultar_envio_real_cj(vid, pais, "FR")
-                    tarifas_validas = [t for t in (envio_es, envio_fr) if t is not None]
-                    envio_real_ue = max(tarifas_validas) if tarifas_validas else ENVIO_RESPALDO_CONSERVADOR
+                fotos_limpias = [f for f in fotos if isinstance(f, str) and f.startswith("http")][:12]
+                if not fotos_limpias:
+                    foto_principal = str(prod.get("productImage") or "").strip()
+                    if foto_principal.startswith("http"):
+                        fotos_limpias = [foto_principal]
+                if not fotos_limpias:
+                    stats["sin_variante"] += 1
+                    continue
 
-                    eco_base = calcular_economia_blindada(coste_prod_real, envio_real_ue, None)
-                    if eco_base["precio_minimo"] > PRECIO_MAXIMO_ROTACION or eco_base["beneficio_neto"] < 3.10:
-                        continue
+                envio_es, _ = consultar_envio_real_cj(vid, pais, "ES")
+                envio_fr, _ = consultar_envio_real_cj(vid, pais, "FR")
+                tarifas_validas = [t for t in (envio_es, envio_fr) if t is not None]
+                envio_real_ue = max(tarifas_validas) if tarifas_validas else ENVIO_RESPALDO_CONSERVADOR
 
-                    comp = espiar_competencia_ebay_es(titulo_en)
-                    mediana_comp = comp["mediana"] if comp else None
-                    titulos_rivales = comp["titulos_top"] if comp else []
+                eco_base = calcular_economia_blindada(coste_prod_real, envio_real_ue, None)
+                if eco_base["precio_minimo"] > PRECIO_MAXIMO_ROTACION or eco_base["beneficio_neto"] < 3.10:
+                    stats["margen_bajo"] += 1
+                    continue
 
-                    if mediana_comp and eco_base["precio_minimo"] > mediana_comp + 0.50:
-                        print(f"⏭️ Descartado por precio alto vs eBay ES ({eco_base['precio_minimo']}€ vs mediana {mediana_comp}€): {titulo_en[:35]}")
-                        continue
+                comp = espiar_competencia_ebay_es(titulo_en)
+                mediana_comp = comp["mediana"] if comp else None
+                titulos_rivales = comp["titulos_top"] if comp else []
 
-                    eco = calcular_economia_blindada(coste_prod_real, envio_real_ue, mediana_comp)
-                    ventaja_precio = round((mediana_comp - eco["precio_venta"]), 2) if mediana_comp else 0.0
+                if mediana_comp and eco_base["precio_minimo"] > mediana_comp + 0.50:
+                    stats["caro_vs_ebay"] += 1
+                    print(f"⏭️ Descartado por precio alto vs eBay ES ({eco_base['precio_minimo']}€ vs mediana {mediana_comp}€): {titulo_en[:35]}")
+                    continue
 
-                    vistos.add(pid)
-                    candidatos.append({
-                        "sku": pid,
-                        "vid": vid,
-                        "almacen": pais,
-                        "listed_num": listed_num,
-                        "titulo_en": titulo_en,
-                        "descripcion_en": det_data.get("description") or titulo_en,
-                        "fotos": fotos_limpias,
-                        "coste_cj": eco["coste_cj"],
-                        "envio_real_ue": eco["envio_real_ue"],
-                        "envio_asegurado": eco["envio_asegurado"],
-                        "coste_total_cj": eco["coste_total_cj"],
-                        "precio_venta": eco["precio_venta"],
-                        "comision_ebay": eco["comision_ebay"],
-                        "coste_promo": eco["coste_promo"],
-                        "beneficio_neto": eco["beneficio_neto"],
-                        "beneficio_siguientes": eco["beneficio_siguientes"],
-                        "oferta_minima": eco["oferta_minima"],
-                        "oferta_autoaceptar": eco["oferta_autoaceptar"],
-                        "mediana_comp": mediana_comp,
-                        "ventaja_precio": ventaja_precio,
-                        "titulos_rivales": titulos_rivales
-                    })
+                eco = calcular_economia_blindada(coste_prod_real, envio_real_ue, mediana_comp)
+                ventaja_precio = round((mediana_comp - eco["precio_venta"]), 2) if mediana_comp else 0.0
 
-                    if len(candidatos) >= max_candidatos:
-                        candidatos.sort(
-                            key=lambda x: (
-                                x["mediana_comp"] is not None and x["ventaja_precio"] > 0,
-                                x["beneficio_neto"],
-                                x["listed_num"]
-                            ),
-                            reverse=True
-                        )
-                        return candidatos
+                print(f"✅ [Candidato Válido #{len(candidatos)+1}] ({pais}) {titulo_en[:45]} | Coste CJ: {eco['coste_cj']}€ + Envío: {eco['envio_real_ue']}€ -> PVP: {eco['precio_venta']}€ (+{eco['beneficio_neto']}€)")
+                candidatos.append({
+                    "sku": pid,
+                    "vid": vid,
+                    "almacen": pais,
+                    "listed_num": listed_num,
+                    "titulo_en": titulo_en,
+                    "descripcion_en": det_data.get("description") or titulo_en,
+                    "fotos": fotos_limpias,
+                    "coste_cj": eco["coste_cj"],
+                    "envio_real_ue": eco["envio_real_ue"],
+                    "envio_asegurado": eco["envio_asegurado"],
+                    "coste_total_cj": eco["coste_total_cj"],
+                    "precio_venta": eco["precio_venta"],
+                    "comision_ebay": eco["comision_ebay"],
+                    "coste_promo": eco["coste_promo"],
+                    "beneficio_neto": eco["beneficio_neto"],
+                    "beneficio_siguientes": eco["beneficio_siguientes"],
+                    "oferta_minima": eco["oferta_minima"],
+                    "oferta_autoaceptar": eco["oferta_autoaceptar"],
+                    "mediana_comp": mediana_comp,
+                    "ventaja_precio": ventaja_precio,
+                    "titulos_rivales": titulos_rivales
+                })
 
-    if not candidatos:
-        raise Exception("No se encontraron candidatos de motor competitivos con margen blindado hoy en ES, FR o PL.")
+                if len(candidatos) >= max_candidatos:
+                    candidatos.sort(
+                        key=lambda x: (
+                            x["mediana_comp"] is not None and x["ventaja_precio"] > 0,
+                            x["beneficio_neto"],
+                            x["listed_num"]
+                        ),
+                        reverse=True
+                    )
+                    return candidatos
+
+    print(f"📊 [Resumen Radar CJ] Revisados: {stats['revisados']} | No-motor/VeRO: {stats['filtro_motor']} | Precio fuera: {stats['precio_fuera']} | Sin variante/foto: {stats['sin_variante']} | Margen bajo: {stats['margen_bajo']} | Caro vs eBay: {stats['caro_vs_ebay']}")
     candidatos.sort(
         key=lambda x: (
             x["mediana_comp"] is not None and x["ventaja_precio"] > 0,
@@ -1375,7 +1402,7 @@ if __name__ == "__main__":
         candidatos = agente_1_cazar_candidatos_motor(skus_activos, titulos_activos, max_candidatos=6)
 
         publicado_ok = False
-        ultimo_error = ""
+        ultimo_error = "No hubo candidatos competitivos con margen blindado hoy en ES, FR o PL."
 
         for cand in candidatos:
             seo, item_id, cat_id, error_ebay = agente_3_publicar_tienda_europa(cand, perfiles)
