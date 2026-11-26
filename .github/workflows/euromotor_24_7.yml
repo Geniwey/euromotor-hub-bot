@@ -1,0 +1,47 @@
+name: EuroMotor Hub Pro - Modo Francotirador eBay UE
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 3 ciclos diarios (09:00h, 15:00h y 20:00h hora España):
+    # Vigila pedidos, paga CJ, sube trackings, rota muertos (10d) y sube 1 producto/ciclo hasta llenar cupo
+    - cron: '0 8,14,19 * * *'
+
+jobs:
+  operar_euromotor_hub:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar codigo de EuroMotor Hub
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Instalar dependencias
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Ejecutar los 7 Agentes IA EuroMotor
+        env:
+          CJ_TOKEN: ${{ secrets.CJ_TOKEN }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          EBAY_APP_ID: ${{ secrets.EBAY_APP_ID }}
+          EBAY_DEV_ID: ${{ secrets.EBAY_DEV_ID }}
+          EBAY_CERT_ID: ${{ secrets.EBAY_CERT_ID }}
+          EBAY_REFRESH_TOKEN: ${{ secrets.EBAY_REFRESH_TOKEN }}
+          EBAY_TOKEN: ${{ secrets.EBAY_TOKEN }}
+        run: python euromotor_ia.py
+
+      - name: Guardar Pack Multimedia (10 Anuncios + Reel MP4 + CSV Canva)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pack-multimedia-euromotor-10-anuncios-reel
+          path: anuncios_generados/
+          if-no-files-found: ignore
