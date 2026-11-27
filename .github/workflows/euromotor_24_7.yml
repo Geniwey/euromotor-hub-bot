@@ -1,44 +1,1477 @@
-name: EuroMotor Hub Pro - Modo Francotirador eBay UE
+import os
+import re
+import csv
+import html
+import json
+import math
+import time
+import random
+import base64
+import statistics
+import datetime
+import requests
+import numpy as np
+import imageio.v2 as imageio
+import xml.etree.ElementTree as ET
+from bs4 import BeautifulSoup
+from PIL import Image, ImageDraw
+from io import BytesIO
 
-on:
-  workflow_dispatch:
-  schedule:
-    - cron: '17 8 * * *'   # ~09:17h España (fuera de saturación :00)
-    - cron: '23 14 * * *'  # ~15:23h España (fuera de saturación :00)
-    - cron: '37 19 * * *'  # ~20:37h España (fuera de saturación :00)
+# ==============================================================================
+# INTERRUPTOR MAESTRO Y LÍMITES DE CUENTA PARTICULAR (EDITABLES EN 5 SEGUNDOS)
+# ==============================================================================
+PAUSAR_PUBLICACIONES = False      # False = Sube 1 anuncio por ciclo (3/día) hasta llenar cupo Particular
+MAX_ANUNCIOS_ACTIVOS = 25         # Techo simultáneo (con rotación 10d usa ~75 de los 150 gratis/mes)
+STOCK_POR_ANUNCIO = 3             # 3 uds. por anuncio: permite compra en pareja, mantiene SEO tras venta y cuida límites
+DIAS_PODA_SIN_VENTAS = 10         # Rotación rápida: si en 10 días no vende, libera hueco y mete otro producto
 
-jobs:
-  operar_euromotor_hub:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Descargar código del repositorio
-        uses: actions/checkout@v4
+# ==============================================================================
+# CONFIGURACIÓN Y CREDENCIALES DESDE GITHUB SECRETS
+# ==============================================================================
+CJ_TOKEN = os.environ.get("CJ_TOKEN", "").strip()
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
+TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "").strip()
+TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 
-      - name: Configurar Python 3.11
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
+EBAY_APP_ID = os.environ.get("EBAY_APP_ID", "").strip()
+EBAY_DEV_ID = os.environ.get("EBAY_DEV_ID", "").strip()
+EBAY_CERT_ID = os.environ.get("EBAY_CERT_ID", "").strip()
+EBAY_REFRESH_TOKEN = os.environ.get("EBAY_REFRESH_TOKEN", "").strip()
+EBAY_STATIC_TOKEN = os.environ.get("EBAY_TOKEN", "").strip()
 
-      - name: Instalar dependencias
-        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+EBAY_XML_URL = "https://api.ebay.com/ws/api.dll"
+EBAY_OAUTH_URL = "https://api.ebay.com/identity/v1/oauth2/token"
 
-      - name: Ejecutar los 7 Agentes EuroMotor Hub
-        env:
-          EBAY_APP_ID: ${{ secrets.EBAY_APP_ID }}
-          EBAY_DEV_ID: ${{ secrets.EBAY_DEV_ID }}
-          EBAY_CERT_ID: ${{ secrets.EBAY_CERT_ID }}
-          EBAY_REFRESH_TOKEN: ${{ secrets.EBAY_REFRESH_TOKEN }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          CJ_TOKEN: ${{ secrets.CJ_TOKEN }}
-          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python euromotor_ia.py
+# Blindaje financiero Particular (0,00€ inserción verificada + colchón comisiones/envío)
+TARIFA_INSERCION_EBAY = 0.00      # Cuenta Particular: 0,00€ (verificado antes de publicar con VerifyAddFixedPriceItem)
+TASA_PROMO_EBAY = 0.025           # Colchón de seguridad del 2.5% para margen extra o futuras campañas
+COLCHON_SEGURIDAD_ENVIO = 0.65    # Margen extra ante variaciones de tarifa postal
+ENVIO_RESPALDO_CONSERVADOR = 4.60 # Si CJ no devuelve tarifa exacta, asume 4.60€
+BENEFICIO_MINIMO_OBJETIVO = 3.20  # Beneficio limpio mínimo garantizado por venta
+PRECIO_MAXIMO_ROTACION = 34.95    # Tope de PVP ideal para no consumir el límite mensual de euros de cuenta nueva
 
-      - name: Guardar pack de 10 anuncios y vídeo MP4
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: pack-euromotor-${{ github.run_number }}
-          path: anuncios_generados/
-          if-no-files-found: ignore
+# Almacenes UE permitidos (Alemania 'DE' excluida permanentemente por bloqueo IVA §22f)
+ALMACENES_UE_PERMITIDOS = ["ES", "FR", "PL"]
+INFO_ALMACENES_UE = {
+    "ES": {"nombre": "España", "ubicacion": "Barcelona, España", "cp": "08001", "dispatch": 2},
+    "FR": {"nombre": "Francia", "ubicacion": "París, Francia", "cp": None, "dispatch": 3},
+    "PL": {"nombre": "Polonia", "ubicacion": "Varsovia, Polonia", "cp": None, "dispatch": 3},
+}
+
+# Palabras estrictamente de automoción/moto para evitar artículos de baño, hogar o decoración
+PALABRAS_OBLIGATORIAS_MOTOR = {
+    "car", "cars", "auto", "automobile", "automobiles", "automotive", "vehicle", "vehicles",
+    "truck", "trucks", "suv", "van", "motorcycle", "motorcycles", "motorbike", "motorbikes",
+    "moto", "scooter", "scooters", "dashboard", "windshield", "windscreen", "trunk",
+    "seat", "seats", "steering", "tire", "tires", "tyre", "tyres", "wheel", "wheels",
+    "visor", "bumper", "fender", "rearview", "console", "headrest", "armrest",
+    "pedal", "pedals", "shifter", "sunshade", "sunshades", "wiper", "wipers",
+    "obd", "obd2", "detailing", "saddlebag", "saddlebags", "handlebar", "handlebars",
+    "kickstand", "mudguard", "towing", "tow"
+}
+
+# Palabras bloqueadas por seguridad UE, homologación vial, hogar/baño y marcas VeRO
+PALABRAS_PROHIBIDAS_UE = {
+    "toy", "toys", "children", "child", "kids", "baby", "infant", "doll",
+    "battery", "batteries", "lithium", "powerbank", "knife", "knives", "blade",
+    "laser", "medical", "therapy", "massage", "massager", "supplement", "vitamin", "cream",
+    "serum", "cosmetic", "perfume", "cbd", "vape", "smoke", "weapon", "gun",
+    "airbag", "helmet", "helmets", "brake", "brakes", "headlight", "xenon", "hid",
+    "bathroom", "toilet", "shower", "polyresin", "photo", "frame", "frames", "wall",
+    "bed", "beds", "bedding", "sheet", "sheets", "duvet", "curtain", "curtains", "sofa",
+    "couch", "kitchen", "baking", "pan", "cookware", "clock", "watch", "watches", "jewelry",
+    "ring", "necklace", "bracelet", "dress", "shirt", "tshirt", "pants", "jeans", "shoes",
+    "sneakers", "headphone", "headphones", "earphone", "earphones", "earbuds",
+    "pet", "pets", "dog", "cat", "garden", "flower", "makeup", "lipstick",
+    "lego", "disney", "marvel", "pokemon", "apple", "iphone", "samsung", "sony", "nike",
+    "adidas", "gucci", "rolex", "dyson", "philips", "xiaomi",
+    "bmw", "audi", "mercedes", "benz", "volkswagen", "vw", "ford", "toyota", "honda",
+    "yamaha", "kawasaki", "ducati", "suzuki", "ktm", "vespa", "piaggio", "peugeot",
+    "renault", "cupra", "citroen", "opel", "nissan", "hyundai", "kia", "porsche",
+    "ferrari", "lamborghini", "tesla", "bosch", "brembo", "akrapovic", "michelin", "pirelli"
+}
+
+# ==============================================================================
+# MÓDULO 0: AUTO-DETECCIÓN DE CREDENCIALES, MODELOS IA Y UTILIDADES
+# ==============================================================================
+def es_token_auth_n_auth(token):
+    return token.startswith("AgAAAA")
+
+def verificar_formato_secretos():
+    print(f"🔎 [Diagnóstico] EBAY_APP_ID len={len(EBAY_APP_ID)} | inicio={EBAY_APP_ID[:12]}...")
+    print(f"🔎 [Diagnóstico] EBAY_CERT_ID len={len(EBAY_CERT_ID)} | inicio={EBAY_CERT_ID[:8]}...fin={EBAY_CERT_ID[-4:]}")
+    print(f"🔎 [Diagnóstico] EBAY_REFRESH_TOKEN len={len(EBAY_REFRESH_TOKEN)} | inicio={EBAY_REFRESH_TOKEN[:16]}...fin={EBAY_REFRESH_TOKEN[-6:]}")
+
+def obtener_token_ebay_vivo():
+    verificar_formato_secretos()
+    if not EBAY_REFRESH_TOKEN:
+        return EBAY_STATIC_TOKEN
+
+    if es_token_auth_n_auth(EBAY_REFRESH_TOKEN):
+        print("🔑 [Seguridad] Detectado Token clásico Auth'n'Auth de eBay.")
+        return EBAY_REFRESH_TOKEN
+
+    if "#f^0#r^0#" in EBAY_REFRESH_TOKEN or len(EBAY_REFRESH_TOKEN) > 1500:
+        print("🔑 [Seguridad] Detectado User Access Token directo de eBay. Conectando...")
+        return EBAY_REFRESH_TOKEN
+
+    if EBAY_APP_ID and EBAY_CERT_ID:
+        credenciales = f"{EBAY_APP_ID}:{EBAY_CERT_ID}"
+        b64_auth = base64.b64encode(credenciales.encode("utf-8")).decode("utf-8")
+        headers = {
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Authorization": f"Basic {b64_auth}"
+        }
+        data = {
+            "grant_type": "refresh_token",
+            "refresh_token": EBAY_REFRESH_TOKEN
+        }
+        try:
+            res = requests.post(EBAY_OAUTH_URL, headers=headers, data=data, timeout=15)
+            if res.status_code == 200 and res.json().get("access_token"):
+                print("🔑 [Seguridad] Access Token OAuth de eBay generado con éxito desde Refresh Token (18 meses).")
+                return res.json()["access_token"]
+            else:
+                print(f"⚠️ Error renovando token eBay ({res.status_code}): {res.text}")
+        except Exception as e:
+            print(f"⚠️ Aviso red renovando token eBay: {e}")
+    return EBAY_STATIC_TOKEN
+
+EBAY_ACTIVE_TOKEN = obtener_token_ebay_vivo()
+
+def obtener_token_publico_ebay():
+    if EBAY_APP_ID and EBAY_CERT_ID:
+        try:
+            credenciales = f"{EBAY_APP_ID}:{EBAY_CERT_ID}"
+            b64_auth = base64.b64encode(credenciales.encode("utf-8")).decode("utf-8")
+            headers = {
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Authorization": f"Basic {b64_auth}"
+            }
+            data = {
+                "grant_type": "client_credentials",
+                "scope": "https://api.ebay.com/oauth/api_scope"
+            }
+            res = requests.post(EBAY_OAUTH_URL, headers=headers, data=data, timeout=15)
+            if res.status_code == 200 and res.json().get("access_token"):
+                return res.json()["access_token"]
+        except Exception:
+            pass
+    return EBAY_ACTIVE_TOKEN
+
+def obtener_modelo_groq_activo():
+    if not GROQ_API_KEY:
+        return "llama-3.3-70b-versatile"
+    try:
+        res = requests.get(
+            "https://api.groq.com/openai/v1/models",
+            headers={"Authorization": f"Bearer {GROQ_API_KEY}"},
+            timeout=15
+        ).json()
+        disponibles = [
+            m["id"] for m in res.get("data", [])
+            if not any(x in m["id"].lower() for x in ["whisper", "guard", "tts", "orpheus", "playai"])
+        ]
+        preferidos = [
+            "llama-3.3-70b-versatile",
+            "openai/gpt-oss-120b",
+            "qwen/qwen3-32b",
+            "openai/gpt-oss-20b",
+            "llama-3.1-8b-instant"
+        ]
+        for p in preferidos:
+            if p in disponibles:
+                print(f"🧠 [Groq IA] Modelo activo seleccionado: {p}")
+                return p
+        if disponibles:
+            print(f"🧠 [Groq IA] Modelo activo seleccionado: {disponibles[0]}")
+            return disponibles[0]
+    except Exception as e:
+        print(f"⚠️ Aviso detectando modelos Groq: {e}")
+    return "llama-3.3-70b-versatile"
+
+GROQ_MODEL_ACTIVO = obtener_modelo_groq_activo()
+
+def obtener_access_token_cj():
+    try:
+        url = "https://developers.cjdropshipping.com/api2.0/v1/authentication/getAccessToken"
+        res = requests.post(url, json={"apiKey": CJ_TOKEN}, timeout=15).json()
+        time.sleep(1.2)
+        if res.get("result") and res.get("data", {}).get("accessToken"):
+            print("🔑 [CJ Dropshipping] Access Token obtenido correctamente.")
+            return res["data"]["accessToken"]
+        print(f"⚠️ Aviso token CJ: {res.get('message', 'Usando API Key directa')}")
+    except Exception as e:
+        print(f"⚠️ Aviso conectando con CJ: {e}")
+    return CJ_TOKEN
+
+CJ_ACCESS_TOKEN = obtener_access_token_cj()
+
+def llamar_groq(system_prompt, user_prompt, json_mode=True):
+    url = "https://api.groq.com/openai/v1/chat/completions"
+    headers = {
+        "Authorization": f"Bearer {GROQ_API_KEY}",
+        "Content-Type": "application/json"
+    }
+    instruccion_extra = "\nResponde ÚNICAMENTE con un objeto JSON válido, sin texto adicional ni bloques markdown." if json_mode else ""
+    payload = {
+        "model": GROQ_MODEL_ACTIVO,
+        "temperature": 0.2,
+        "max_tokens": 3000,
+        "messages": [
+            {"role": "system", "content": system_prompt + instruccion_extra},
+            {"role": "user", "content": user_prompt}
+        ]
+    }
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
+
+    try:
+        res = requests.post(url, headers=headers, json=payload, timeout=35).json()
+    except Exception as e:
+        print(f"⚠️ Error de red llamando a Groq: {e}")
+        return {} if json_mode else ""
+
+    if "choices" not in res:
+        print(f"⚠️ Respuesta inesperada de Groq: {res}")
+        return {} if json_mode else ""
+
+    contenido = res["choices"][0]["message"]["content"].strip()
+    contenido = re.sub(r"<think>.*?</think>", "", contenido, flags=re.DOTALL).strip()
+
+    if not json_mode:
+        return contenido
+
+    contenido_limpio = re.sub(r"^```(?:json)?|```$", "", contenido, flags=re.MULTILINE).strip()
+    try:
+        return json.loads(contenido_limpio)
+    except Exception:
+        match = re.search(r"\{.*\}", contenido_limpio, re.DOTALL)
+        if match:
+            try:
+                return json.loads(match.group(0))
+            except Exception:
+                pass
+        print("⚠️ No se pudo parsear JSON de Groq, usando respaldo automático.")
+        return {}
+
+def limpiar_xml(texto):
+    return (
+        str(texto)
+        .replace("&", "y")
+        .replace("<", "")
+        .replace(">", "")
+        .replace('"', "")
+        .replace("'", "")
+        .strip()
+    )
+
+def es_error_limite_vendedor(mensaje_error):
+    msg = str(mensaje_error or "").lower()
+    claves_limite = [
+        "selling limit",
+        "límite de venta",
+        "limite de venta",
+        "superado el límite",
+        "superado el limite",
+        "selling privileges",
+        "allowance",
+        "cantidad máxima",
+        "cantidad maxima",
+        "monthly limit",
+        "límite mensual"
+    ]
+    return any(k in msg for k in claves_limite)
+
+def es_error_alta_vendedor(mensaje_error):
+    msg = str(mensaje_error or "").lower()
+    claves_alta = [
+        "necesitamos información adicional",
+        "necesitamos informacion adicional",
+        "crear una cuenta de vendedor",
+        "create a seller account",
+        "seller registration",
+        "managed payments"
+    ]
+    return any(k in msg for k in claves_alta)
+
+def ebay_xml_call(call_name, xml_body):
+    headers = {
+        "X-EBAY-API-SITEID": "186",
+        "X-EBAY-API-CALL-NAME": call_name,
+        "X-EBAY-API-COMPATIBILITY-LEVEL": "1149",
+        "Content-Type": "text/xml; charset=utf-8"
+    }
+    if es_token_auth_n_auth(EBAY_ACTIVE_TOKEN):
+        cred_xml = f"<RequesterCredentials><eBayAuthToken>{EBAY_ACTIVE_TOKEN}</eBayAuthToken></RequesterCredentials>"
+        xml_body = xml_body.replace(
+            'xmlns="urn:ebay:apis:eBLBaseComponents">',
+            f'xmlns="urn:ebay:apis:eBLBaseComponents">{cred_xml}',
+            1
+        )
+    else:
+        headers["X-EBAY-API-IAF-TOKEN"] = EBAY_ACTIVE_TOKEN
+
+    resp = requests.post(EBAY_XML_URL, headers=headers, data=xml_body.encode("utf-8"), timeout=30)
+    resp.encoding = "utf-8"
+    return resp.text
+
+def enviar_telegram(texto, botones=None):
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
+        return
+    try:
+        url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
+        payload = {"chat_id": TELEGRAM_CHAT_ID, "text": texto}
+        if botones:
+            payload["reply_markup"] = {"inline_keyboard": botones}
+        requests.post(url, json=payload, timeout=15)
+    except Exception as e:
+        print(f"⚠️ Aviso enviando Telegram: {e}")
+
+def consultar_envio_real_cj(vid, origen_ue, destino_ue="ES"):
+    """Consulta la tarifa logística real en CJ Dropshipping para no perder dinero nunca."""
+    if not vid:
+        return None, None
+    try:
+        time.sleep(1.0)
+        url = "https://developers.cjdropshipping.com/api2.0/v1/logistic/freightCalculate"
+        headers = {"CJ-Access-Token": CJ_ACCESS_TOKEN, "Content-Type": "application/json"}
+        payload = {
+            "startCountryCode": origen_ue,
+            "endCountryCode": destino_ue,
+            "products": [{"quantity": 1, "vid": vid}]
+        }
+        res = requests.post(url, headers=headers, json=payload, timeout=15).json()
+        opciones = res.get("data") or []
+        if res.get("result") and isinstance(opciones, list) and opciones:
+            validas = []
+            for op in opciones:
+                try:
+                    precio = float(op.get("logisticPrice", 0))
+                    nombre = str(op.get("logisticName", "Standard"))
+                    if precio > 0:
+                        validas.append((precio, nombre))
+                except (ValueError, TypeError):
+                    continue
+            if validas:
+                validas.sort(key=lambda x: x[0])
+                return validas[0][0], validas[0][1]
+    except Exception as e:
+        print(f"⚠️ Aviso consultando envío real CJ ({origen_ue}->{destino_ue}): {e}")
+    return None, None
+
+def espiar_competencia_ebay_es(query_busqueda):
+    """Analiza precios reales (producto + envío) y títulos top de la competencia en eBay España."""
+    token_pub = obtener_token_publico_ebay()
+    if not token_pub or not query_busqueda:
+        return None
+
+    try:
+        headers = {
+            "Authorization": f"Bearer {token_pub}",
+            "X-EBAY-C-MARKETPLACE-ID": "EBAY_ES",
+            "Accept": "application/json"
+        }
+        q_clean = re.sub(r"[^a-zA-Z0-9áéíóúñÁÉÍÓÚÑ\s]", " ", str(query_busqueda))
+        q_corta = " ".join(q_clean.split()[:5])
+        url = f"https://api.ebay.com/buy/browse/v1/item_summary/search?q={requests.utils.quote(q_corta)}&limit=10&filter=buyingOptions:%7BFIXED_PRICE%7D,itemLocationCountry:ES"
+        res = requests.get(url, headers=headers, timeout=15)
+
+        if res.status_code != 200:
+            url_ue = f"https://api.ebay.com/buy/browse/v1/item_summary/search?q={requests.utils.quote(q_corta)}&limit=10&filter=buyingOptions:%7BFIXED_PRICE%7D"
+            res = requests.get(url_ue, headers=headers, timeout=15)
+
+        if res.status_code == 200:
+            items = res.json().get("itemSummaries") or []
+            precios_totales = []
+            titulos_top = []
+            for it in items:
+                p_obj = it.get("price") or {}
+                if p_obj.get("currency") != "EUR":
+                    continue
+                try:
+                    p_base = float(p_obj.get("value", 0))
+                    envio = 0.0
+                    ship_opts = it.get("shippingOptions") or []
+                    if ship_opts and ship_opts[0].get("shippingCost"):
+                        envio = float(ship_opts[0]["shippingCost"].get("value", 0))
+                    total_comp = round(p_base + envio, 2)
+                    if 4.0 <= total_comp <= 85.0:
+                        precios_totales.append(total_comp)
+                        if it.get("title"):
+                            titulos_top.append(it["title"].strip())
+                except (ValueError, TypeError):
+                    continue
+
+            if len(precios_totales) >= 2:
+                mediana = round(statistics.median(precios_totales), 2)
+                minimo = round(min(precios_totales), 2)
+                print(f"🕵️ [Radar eBay ES] '{q_corta}' -> {len(precios_totales)} rivales | Mín: {minimo}€ | Mediana: {mediana}€")
+                return {
+                    "mediana": mediana,
+                    "minimo": minimo,
+                    "muestras": len(precios_totales),
+                    "titulos_top": titulos_top[:5]
+                }
+    except Exception as e:
+        print(f"⚠️ Aviso en Radar eBay ES (modo respaldo activo): {e}")
+
+    return None
+
+def calcular_economia_blindada(coste_prod_real, envio_real_ue, mediana_competencia=None):
+    """Fija precio .95€ blindando envío real + colchón de comisiones, maximizando margen bajo competencia."""
+    envio_asegurado = round(envio_real_ue + COLCHON_SEGURIDAD_ENVIO, 2)
+    coste_total_cj = round(coste_prod_real + envio_asegurado, 2)
+    tasa_total_ebay = (0.115 + TASA_PROMO_EBAY) * 1.21
+    fijo_ebay = 0.35 * 1.21
+
+    precio_bruto = (coste_total_cj + fijo_ebay + TARIFA_INSERCION_EBAY + BENEFICIO_MINIMO_OBJETIVO) / (1.0 - tasa_total_ebay)
+    precio_minimo_psicologico = math.floor(precio_bruto) + 0.95
+    if precio_minimo_psicologico < precio_bruto - 0.10:
+        precio_minimo_psicologico += 1.00
+    precio_minimo_psicologico = round(precio_minimo_psicologico, 2)
+
+    precio_venta = precio_minimo_psicologico
+
+    if mediana_competencia and mediana_competencia > precio_minimo_psicologico + 1.00:
+        objetivo_comp = min(mediana_competencia - 0.50, PRECIO_MAXIMO_ROTACION)
+        precio_comp = math.floor(objetivo_comp) + 0.95
+        if precio_comp > objetivo_comp:
+            precio_comp -= 1.00
+        if precio_comp > precio_minimo_psicologico:
+            precio_venta = round(precio_comp, 2)
+
+    comision_ebay = round((precio_venta * 0.115 + 0.35) * 1.21, 2)
+    coste_promo = round((precio_venta * TASA_PROMO_EBAY) * 1.21, 2)
+
+    beneficio_neto_1a = round(precio_venta - comision_ebay - coste_promo - coste_total_cj - TARIFA_INSERCION_EBAY, 2)
+    beneficio_neto_siguientes = round(precio_venta - comision_ebay - coste_promo - coste_total_cj, 2)
+
+    oferta_minima = round(max(precio_venta - 1.50, coste_total_cj + comision_ebay + coste_promo + TARIFA_INSERCION_EBAY + 2.40), 2)
+    oferta_autoaceptar = round(max(precio_venta - 0.80, oferta_minima + 0.30), 2)
+
+    return {
+        "coste_cj": round(coste_prod_real, 2),
+        "envio_real_ue": round(envio_real_ue, 2),
+        "envio_asegurado": envio_asegurado,
+        "coste_total_cj": coste_total_cj,
+        "precio_minimo": precio_minimo_psicologico,
+        "precio_venta": precio_venta,
+        "comision_ebay": comision_ebay,
+        "coste_promo": coste_promo,
+        "beneficio_neto": beneficio_neto_1a,
+        "beneficio_siguientes": beneficio_neto_siguientes,
+        "oferta_minima": oferta_minima,
+        "oferta_autoaceptar": oferta_autoaceptar
+    }
+
+# ==============================================================================
+# AGENTE 6 (DATOS, PODADOR Y ESCUDO STOCK/PRECIO CJ): Rotación rápida 0,00€
+# ==============================================================================
+def obtener_detalle_variante_cj(pid):
+    try:
+        time.sleep(1.0)
+        url = f"https://developers.cjdropshipping.com/api2.0/v1/product/query?pid={pid}"
+        res = requests.get(url, headers={"CJ-Access-Token": CJ_ACCESS_TOKEN}, timeout=15).json()
+        if not res.get("result"):
+            return None, None, 0.0
+        data = res.get("data") or {}
+        variantes = data.get("variants") or []
+        vid_elegido = None
+        precio_max = 0.0
+
+        for v in variantes:
+            try:
+                p = float(str(v.get("variantSellPrice", "0")).split("-")[0].strip())
+                if p >= precio_max:
+                    precio_max = p
+                    vid_elegido = v.get("vid")
+            except ValueError:
+                continue
+
+        if not vid_elegido and variantes:
+            vid_elegido = variantes[0].get("vid")
+        if precio_max <= 0:
+            try:
+                precio_max = float(str(data.get("sellPrice", "0")).split("-")[0].strip())
+            except ValueError:
+                precio_max = 0.0
+
+        return data, vid_elegido, precio_max
+    except Exception as e:
+        print(f"⚠️ Aviso consultando detalle CJ ({pid}): {e}")
+        return None, None, 0.0
+
+def agente_6_datos_podar_catalogo():
+    print(f"📊 [Agente 6 - Datos] Auditando catálogo activo en eBay (rotación {DIAS_PODA_SIN_VENTAS}d + escudo CJ)...")
+    if not EBAY_ACTIVE_TOKEN:
+        print("⚠️ Sin token activo de eBay, saltando auditoría inicial.")
+        return [], [], 0, []
+
+    xml = """<?xml version="1.0" encoding="utf-8"?>
+    <GetMyeBaySellingRequest xmlns="urn:ebay:apis:eBLBaseComponents">
+      <ActiveList>
+        <Include>true</Include>
+        <Pagination>
+          <EntriesPerPage>200</EntriesPerPage>
+          <PageNumber>1</PageNumber>
+        </Pagination>
+      </ActiveList>
+    </GetMyeBaySellingRequest>"""
+
+    res_xml = ebay_xml_call("GetMyeBaySelling", xml)
+    skus_activos = []
+    titulos_activos = []
+    eliminados = 0
+    podados_motivos = []
+    ganadores = []
+
+    try:
+        root = ET.fromstring(res_xml)
+        ns = {"eb": "urn:ebay:apis:eBLBaseComponents"}
+        ahora = datetime.datetime.now(datetime.timezone.utc)
+
+        for item in root.findall(".//eb:Item", ns):
+            item_id_el = item.find("eb:ItemID", ns)
+            if item_id_el is None or not item_id_el.text:
+                continue
+            item_id = item_id_el.text.strip()
+
+            titulo_el = item.find("eb:Title", ns)
+            titulo_item = titulo_el.text.strip() if (titulo_el is not None and titulo_el.text) else item_id
+
+            sku_el = item.find("eb:SKU", ns)
+            sku_txt = sku_el.text.strip() if (sku_el is not None and sku_el.text) else ""
+            if sku_txt:
+                skus_activos.append(sku_txt)
+
+            precio_el = item.find(".//eb:CurrentPrice", ns)
+            precio_ebay = float(precio_el.text.strip()) if (precio_el is not None and precio_el.text) else 0.0
+
+            start_el = item.find(".//eb:StartTime", ns)
+            dias = 0
+            if start_el is not None and start_el.text:
+                start_dt = datetime.datetime.fromisoformat(start_el.text.strip().replace("Z", "+00:00"))
+                dias = (ahora - start_dt).days
+
+            vendidos_el = item.find(".//eb:QuantitySold", ns)
+            vendidos = int(vendidos_el.text.strip()) if (vendidos_el is not None and vendidos_el.text) else 0
+
+            if vendidos > 0:
+                ganadores.append(f"{titulo_item[:28]}... ({vendidos} v.)")
+
+            motivo_cierre = None
+
+            if dias >= DIAS_PODA_SIN_VENTAS and vendidos == 0:
+                motivo_cierre = f"{DIAS_PODA_SIN_VENTAS} días sin ventas (rotando producto a coste 0€)"
+            elif sku_txt and precio_ebay > 0 and CJ_ACCESS_TOKEN:
+                data_cj, vid_cj, coste_actual_cj = obtener_detalle_variante_cj(sku_txt)
+                if data_cj is not None:
+                    if not vid_cj or coste_actual_cj <= 0:
+                        motivo_cierre = "Producto agotado/descatalogado en CJ"
+                    else:
+                        ingreso_neto_est = precio_ebay - ((precio_ebay * (0.115 + TASA_PROMO_EBAY) + 0.35) * 1.21)
+                        if coste_actual_cj > ingreso_neto_est - 3.00:
+                            motivo_cierre = f"Subida de coste en CJ ({coste_actual_cj}€) rompe margen"
+
+            if motivo_cierre:
+                end_xml = f"""<?xml version="1.0" encoding="utf-8"?>
+                <EndFixedPriceItemRequest xmlns="urn:ebay:apis:eBLBaseComponents">
+                  <ItemID>{item_id}</ItemID>
+                  <EndingReason>NotAvailable</EndingReason>
+                </EndFixedPriceItemRequest>"""
+                ebay_xml_call("EndFixedPriceItem", end_xml)
+                eliminados += 1
+                podados_motivos.append(f"• {titulo_item[:38]} → {motivo_cierre}")
+                print(f"✂️ [Agente 6] Retirado ({motivo_cierre}): {titulo_item[:45]}")
+            else:
+                titulos_activos.append(titulo_item.lower())
+
+        if eliminados > 0:
+            lista_txt = "\n".join(podados_motivos)
+            enviar_telegram(
+                f"✂️ ROTACIÓN AUTOMÁTICA EUROMOTOR HUB\n\n"
+                f"Se han cerrado {eliminados} anuncio(s) a coste 0,00 € para meter productos nuevos:\n"
+                f"{lista_txt}"
+            )
+    except Exception as e:
+        print(f"Aviso en lectura de catálogo activo: {e}")
+
+    print(f"📋 [Agente 6] Anuncios activos: {len(titulos_activos)}/{MAX_ANUNCIOS_ACTIVOS} | Rotados hoy: {eliminados}")
+    return skus_activos, titulos_activos, eliminados, ganadores
+
+# ==============================================================================
+# AGENTE 4 (PEDIDOS + PAGO CJ WALLET + TRACKING): Automatiza compras y envíos
+# ==============================================================================
+def agente_4_pedidos_y_tracking_automatico():
+    print("🚚 [Agente 4 - Pedidos y Tracking] Comprobando ventas pendientes en eBay...")
+    if not EBAY_ACTIVE_TOKEN or not CJ_ACCESS_TOKEN:
+        return 0, 0
+
+    ahora = datetime.datetime.now(datetime.timezone.utc)
+    desde = (ahora - datetime.timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    hasta = ahora.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+    xml_orders = f"""<?xml version="1.0" encoding="utf-8"?>
+    <GetOrdersRequest xmlns="urn:ebay:apis:eBLBaseComponents">
+      <CreateTimeFrom>{desde}</CreateTimeFrom>
+      <CreateTimeTo>{hasta}</CreateTimeTo>
+      <OrderRole>Seller</OrderRole>
+      <OrderStatus>Completed</OrderStatus>
+    </GetOrdersRequest>"""
+
+    res_xml = ebay_xml_call("GetOrders", xml_orders)
+    pedidos_tramitados = 0
+    trackings_subidos = 0
+
+    try:
+        root = ET.fromstring(res_xml)
+        ns = {"eb": "urn:ebay:apis:eBLBaseComponents"}
+        headers_cj = {"CJ-Access-Token": CJ_ACCESS_TOKEN, "Content-Type": "application/json"}
+
+        for order in root.findall(".//eb:Order", ns):
+            order_id = order.findtext("eb:OrderID", default="", namespaces=ns)
+            paid_time = order.findtext("eb:PaidTime", default="", namespaces=ns)
+            shipped_time = order.findtext("eb:ShippedTime", default="", namespaces=ns)
+            total_pagado = float(order.findtext("eb:AmountPaid", default="0", namespaces=ns) or 0)
+
+            if not order_id or not paid_time or shipped_time:
+                continue
+
+            tx = order.find(".//eb:Transaction", ns)
+            if tx is None:
+                continue
+
+            sku_pid = tx.findtext("eb:Item/eb:SKU", default="", namespaces=ns).strip()
+            item_id = tx.findtext("eb:Item/eb:ItemID", default="", namespaces=ns).strip()
+            tx_id = tx.findtext("eb:TransactionID", default="", namespaces=ns).strip()
+            cantidad = int(tx.findtext("eb:QuantityPurchased", default="1", namespaces=ns) or 1)
+            origen_almacen = tx.findtext("eb:Item/eb:Country", default="ES", namespaces=ns).strip() or "ES"
+
+            if not sku_pid:
+                continue
+
+            time.sleep(1.0)
+            det_cj = requests.get(
+                f"https://developers.cjdropshipping.com/api2.0/v1/shopping/order/getOrderDetail?orderId={requests.utils.quote(order_id)}",
+                headers=headers_cj,
+                timeout=15
+            ).json()
+
+            if det_cj.get("result") and det_cj.get("data"):
+                cj_data = det_cj["data"]
+                track_num = str(cj_data.get("trackNumber") or "").strip()
+                carrier = str(cj_data.get("logisticName") or "Standard").strip()
+                cj_oid = str(cj_data.get("orderId") or order_id)
+
+                if track_num:
+                    complete_xml = f"""<?xml version="1.0" encoding="utf-8"?>
+                    <CompleteSaleRequest xmlns="urn:ebay:apis:eBLBaseComponents">
+                      <ItemID>{item_id}</ItemID>
+                      <TransactionID>{tx_id}</TransactionID>
+                      <OrderID>{order_id}</OrderID>
+                      <Shipped>true</Shipped>
+                      <Shipment>
+                        <ShipmentTrackingDetails>
+                          <ShipmentTrackingNumber>{limpiar_xml(track_num)}</ShipmentTrackingNumber>
+                          <ShippingCarrierUsed>{limpiar_xml(carrier[:30])}</ShippingCarrierUsed>
+                        </ShipmentTrackingDetails>
+                      </Shipment>
+                    </CompleteSaleRequest>"""
+                    ebay_xml_call("CompleteSale", complete_xml)
+                    trackings_subidos += 1
+                    enviar_telegram(f"📦 TRACKING EUROMOTOR SUBIDO A EBAY\nPedido: {order_id}\nTracking: {track_num} ({carrier})")
+                    continue
+
+                if str(cj_data.get("orderStatus", "")).upper() in ("CREATED", "UNPAID"):
+                    pay_res = requests.post(
+                        "https://developers.cjdropshipping.com/api2.0/v1/shopping/order/payBalance",
+                        headers=headers_cj,
+                        json={"orderId": cj_oid},
+                        timeout=15
+                    ).json()
+                    if pay_res.get("result"):
+                        enviar_telegram(f"💸 PEDIDO EUROMOTOR PAGADO CON CJ WALLET\nPedido eBay: {order_id}\nID CJ: {cj_oid}")
+                continue
+
+            addr = order.find(".//eb:ShippingAddress", ns)
+            if addr is None:
+                continue
+
+            nombre_cliente = addr.findtext("eb:Name", default="", namespaces=ns)
+            calle1 = addr.findtext("eb:Street1", default="", namespaces=ns)
+            calle2 = addr.findtext("eb:Street2", default="", namespaces=ns)
+            ciudad = addr.findtext("eb:CityName", default="", namespaces=ns)
+            provincia = addr.findtext("eb:StateOrProvince", default="", namespaces=ns) or ciudad
+            cp = addr.findtext("eb:PostalCode", default="", namespaces=ns)
+            pais_destino = addr.findtext("eb:Country", default="ES", namespaces=ns)
+            telefono = addr.findtext("eb:Phone", default="600000000", namespaces=ns) or "600000000"
+
+            _, vid, coste_unit_real = obtener_detalle_variante_cj(sku_pid)
+            envio_real, nombre_logistica = consultar_envio_real_cj(vid, origen_almacen, pais_destino)
+            if envio_real is None:
+                envio_real = ENVIO_RESPALDO_CONSERVADOR
+                nombre_logistica = "Standard Shipping"
+
+            coste_total_cj_pedido = round((coste_unit_real * cantidad) + envio_real, 2)
+            comision_ebay_est = round((total_pagado * (0.115 + TASA_PROMO_EBAY) + 0.35) * 1.21, 2)
+            ingreso_neto_ebay = round(total_pagado - comision_ebay_est, 2)
+
+            if coste_total_cj_pedido > ingreso_neto_ebay - 1.00:
+                enviar_telegram(
+                    f"🛑 BLOQUEO ANTI-PÉRDIDAS EN PEDIDO {order_id}\n"
+                    f"Ingreso neto eBay: {ingreso_neto_ebay}€ vs Coste real CJ: {coste_total_cj_pedido}€.\n"
+                    f"Revisa este pedido manualmente antes de pagarlo."
+                )
+                continue
+
+            payload_cj = {
+                "orderNumber": order_id,
+                "shippingZip": cp,
+                "shippingCountryCode": pais_destino,
+                "shippingCountry": pais_destino,
+                "shippingProvince": provincia,
+                "shippingCity": ciudad,
+                "shippingAddress": f"{calle1} {calle2}".strip(),
+                "shippingCustomerName": nombre_cliente,
+                "shippingPhone": telefono,
+                "logisticName": nombre_logistica,
+                "fromCountryCode": origen_almacen,
+                "products": [{"vid": vid, "quantity": cantidad}]
+            }
+
+            time.sleep(1.0)
+            create_res = requests.post(
+                "https://developers.cjdropshipping.com/api2.0/v1/shopping/order/createOrderV2",
+                headers=headers_cj,
+                json=payload_cj,
+                timeout=20
+            ).json()
+
+            if create_res.get("result") and create_res.get("data"):
+                cj_order_id = str(create_res["data"])
+                pedidos_tramitados += 1
+
+                time.sleep(1.0)
+                pay_res = requests.post(
+                    "https://developers.cjdropshipping.com/api2.0/v1/shopping/order/payBalance",
+                    headers=headers_cj,
+                    json={"orderId": cj_order_id},
+                    timeout=15
+                ).json()
+
+                beneficio_pedido = round(ingreso_neto_ebay - coste_total_cj_pedido, 2)
+                if pay_res.get("result"):
+                    enviar_telegram(
+                        f"🎉 VENTA EUROMOTOR TRAMITADA Y PAGADA\n\n"
+                        f"🧾 Pedido eBay: {order_id}\n"
+                        f"🏭 Almacén salida: {origen_almacen}\n"
+                        f"💶 Cobrado neto eBay: {ingreso_neto_ebay}€\n"
+                        f"🏭 Pagado CJ Wallet: -{coste_total_cj_pedido}€\n"
+                        f"💰 Beneficio limpio real: +{beneficio_pedido}€"
+                    )
+                else:
+                    enviar_telegram(
+                        f"🛒 NUEVA VENTA EUROMOTOR — PEDIDO CREADO EN CJ\n\n"
+                        f"🧾 Pedido eBay: {order_id}\n"
+                        f"👤 Cliente: {nombre_cliente} ({pais_destino}) | Salida: {origen_almacen}\n"
+                        f"💶 Coste CJ a pagar: {coste_total_cj_pedido}€ (Ganancia limpia: +{beneficio_pedido}€)\n"
+                        f"👉 Entra en CJ Dropshipping > Orders y pulsa Pay."
+                    )
+    except Exception as e:
+        print(f"⚠️ Aviso en Agente 4 (Pedidos): {e}")
+
+    return pedidos_tramitados, trackings_subidos
+
+# ==============================================================================
+# AGENTE 1 (CAZADOR DE ACCESORIOS MOTOR UE): Busca en ES, FR y PL sin Alemania
+# ==============================================================================
+def es_producto_seguro_motor_ue(titulo_en, categoria_cj=""):
+    texto_completo = f"{titulo_en} {categoria_cj}".lower()
+    palabras = set(re.findall(r"[a-z0-9]+", texto_completo))
+    if len(palabras.intersection(PALABRAS_PROHIBIDAS_UE)) > 0:
+        return False
+    return len(palabras.intersection(PALABRAS_OBLIGATORIAS_MOTOR)) > 0
+
+def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, max_candidatos=6):
+    print("🔍 [Agente 1 - Radar Motor UE] Buscando accesorios reales de coche/moto en ES, FR y PL...")
+    headers_cj = {"CJ-Access-Token": CJ_ACCESS_TOKEN}
+    lista_keywords = [
+        "car organizer",
+        "trunk organizer",
+        "car holder",
+        "motorcycle holder",
+        "car phone mount",
+        "car cover",
+        "motorcycle cover",
+        "car sunshade",
+        "car storage",
+        "car cleaning",
+        "tire valve",
+        "seat gap",
+        "car seat cushion",
+        "cargo net",
+        "windshield cover",
+        "motorcycle handlebar bag"
+    ]
+    random.shuffle(lista_keywords)
+    candidatos = []
+    vistos = set(skus_excluidos)
+    stats = {"revisados": 0, "filtro_motor": 0, "precio_fuera": 0, "sin_variante": 0, "margen_bajo": 0, "caro_vs_ebay": 0}
+
+    for pais in ALMACENES_UE_PERMITIDOS:
+        for kw in lista_keywords:
+            time.sleep(1.0)
+            url_cj = f"https://developers.cjdropshipping.com/api2.0/v1/product/list?countryCode={pais}&pageNum=1&pageSize=30&keyword={requests.utils.quote(kw)}"
+            res_cj = requests.get(url_cj, headers=headers_cj, timeout=15).json()
+            if not res_cj.get("result"):
+                print(f"⚠️ CJ ({pais} | '{kw}'): {res_cj.get('message')}")
+                if "disabled" in str(res_cj.get("message", "")).lower():
+                    raise Exception("CJ tiene la API deshabilitada: entra en CJ > Authorization > API y pulsa Unfreeze/Reactivate.")
+                continue
+
+            productos_lista = (res_cj.get("data") or {}).get("list") or []
+            print(f"📦 CJ Almacén {pais} (kw='{kw}'): {len(productos_lista)} productos encontrados.")
+
+            for prod in productos_lista:
+                pid = str(prod.get("pid") or "").strip()
+                titulo_en = str(prod.get("productNameEn") or "").strip()
+                cat_cj = str(prod.get("categoryName") or "").strip()
+                if not pid or pid in vistos:
+                    continue
+
+                vistos.add(pid)
+                stats["revisados"] += 1
+
+                if not es_producto_seguro_motor_ue(titulo_en, cat_cj):
+                    stats["filtro_motor"] += 1
+                    continue
+
+                if any(titulo_en.lower()[:25] in t for t in titulos_excluidos):
+                    continue
+
+                precio_raw = str(prod.get("sellPrice", "0")).split("-")[0].strip()
+                try:
+                    coste_base = float(precio_raw)
+                except ValueError:
+                    stats["precio_fuera"] += 1
+                    continue
+
+                try:
+                    listed_num = int(prod.get("listedNum") or 0)
+                except (ValueError, TypeError):
+                    listed_num = 0
+
+                if not (1.2 <= coste_base <= 18.0):
+                    stats["precio_fuera"] += 1
+                    continue
+
+                det_data, vid, coste_variante_max = obtener_detalle_variante_cj(pid)
+                if not det_data or not vid:
+                    stats["sin_variante"] += 1
+                    continue
+                coste_prod_real = max(coste_base, coste_variante_max)
+
+                fotos = det_data.get("productImageSet") or [prod.get("productImage")]
+                if isinstance(fotos, str):
+                    try:
+                        fotos = json.loads(fotos)
+                    except Exception:
+                        fotos = [prod.get("productImage")]
+
+                fotos_limpias = [f for f in fotos if isinstance(f, str) and f.startswith("http")][:12]
+                if not fotos_limpias:
+                    foto_principal = str(prod.get("productImage") or "").strip()
+                    if foto_principal.startswith("http"):
+                        fotos_limpias = [foto_principal]
+                if not fotos_limpias:
+                    stats["sin_variante"] += 1
+                    continue
+
+                envio_es, _ = consultar_envio_real_cj(vid, pais, "ES")
+                envio_fr, _ = consultar_envio_real_cj(vid, pais, "FR")
+                tarifas_validas = [t for t in (envio_es, envio_fr) if t is not None]
+                envio_real_ue = max(tarifas_validas) if tarifas_validas else ENVIO_RESPALDO_CONSERVADOR
+
+                eco_base = calcular_economia_blindada(coste_prod_real, envio_real_ue, None)
+                if eco_base["precio_minimo"] > PRECIO_MAXIMO_ROTACION or eco_base["beneficio_neto"] < 3.10:
+                    stats["margen_bajo"] += 1
+                    continue
+
+                comp = espiar_competencia_ebay_es(titulo_en)
+                mediana_comp = comp["mediana"] if comp else None
+                titulos_rivales = comp["titulos_top"] if comp else []
+
+                if mediana_comp and eco_base["precio_minimo"] > mediana_comp + 0.50:
+                    stats["caro_vs_ebay"] += 1
+                    print(f"⏭️ Descartado por precio alto vs eBay ES ({eco_base['precio_minimo']}€ vs mediana {mediana_comp}€): {titulo_en[:35]}")
+                    continue
+
+                eco = calcular_economia_blindada(coste_prod_real, envio_real_ue, mediana_comp)
+                ventaja_precio = round((mediana_comp - eco["precio_venta"]), 2) if mediana_comp else 0.0
+
+                print(f"✅ [Candidato Válido #{len(candidatos)+1}] ({pais}) {titulo_en[:45]} | Coste CJ: {eco['coste_cj']}€ + Envío: {eco['envio_real_ue']}€ -> PVP: {eco['precio_venta']}€ (+{eco['beneficio_neto']}€)")
+                candidatos.append({
+                    "sku": pid,
+                    "vid": vid,
+                    "almacen": pais,
+                    "listed_num": listed_num,
+                    "titulo_en": titulo_en,
+                    "descripcion_en": det_data.get("description") or titulo_en,
+                    "fotos": fotos_limpias,
+                    "coste_cj": eco["coste_cj"],
+                    "envio_real_ue": eco["envio_real_ue"],
+                    "envio_asegurado": eco["envio_asegurado"],
+                    "coste_total_cj": eco["coste_total_cj"],
+                    "precio_venta": eco["precio_venta"],
+                    "comision_ebay": eco["comision_ebay"],
+                    "coste_promo": eco["coste_promo"],
+                    "beneficio_neto": eco["beneficio_neto"],
+                    "beneficio_siguientes": eco["beneficio_siguientes"],
+                    "oferta_minima": eco["oferta_minima"],
+                    "oferta_autoaceptar": eco["oferta_autoaceptar"],
+                    "mediana_comp": mediana_comp,
+                    "ventaja_precio": ventaja_precio,
+                    "titulos_rivales": titulos_rivales
+                })
+
+                if len(candidatos) >= max_candidatos:
+                    candidatos.sort(
+                        key=lambda x: (
+                            x["mediana_comp"] is not None and x["ventaja_precio"] > 0,
+                            x["beneficio_neto"],
+                            x["listed_num"]
+                        ),
+                        reverse=True
+                    )
+                    return candidatos
+
+    print(f"📊 [Resumen Radar CJ] Revisados: {stats['revisados']} | No-motor/VeRO: {stats['filtro_motor']} | Precio fuera: {stats['precio_fuera']} | Sin variante/foto: {stats['sin_variante']} | Margen bajo: {stats['margen_bajo']} | Caro vs eBay: {stats['caro_vs_ebay']}")
+    candidatos.sort(
+        key=lambda x: (
+            x["mediana_comp"] is not None and x["ventaja_precio"] > 0,
+            x["beneficio_neto"],
+            x["listed_num"]
+        ),
+        reverse=True
+    )
+    return candidatos
+
+# ==============================================================================
+# AGENTE 2 (DISEÑO): 10 Imágenes + Vídeo Vertical .MP4 (Reels/TikTok) + CSV Canva
+# ==============================================================================
+def agente_2_diseno_multimedia(producto):
+    print("🎨 [Agente 2 - Diseño] Creando 10 anuncios Motor + Vídeo Vertical MP4 + Lote CSV para Canva...")
+    pais_cod = producto.get("almacen", "ES")
+    nombre_pais = INFO_ALMACENES_UE.get(pais_cod, INFO_ALMACENES_UE["ES"])["nombre"]
+
+    disenos = llamar_groq(
+        "Eres un director creativo de accesorios de automoción y moto en Europa.",
+        f"Producto motor: {producto['titulo_en']}. Precio: {producto['precio_venta']}€. Genera un JSON con una lista 'variantes' de exactamente 10 versiones de anuncio. Cada ítem debe tener: 'id' (1 a 10), 'gancho' (máx 4 palabras impactantes en español), 'angulo' (frase persuasiva para conductores/moteros) y 'color_hex' (color oscuro elegante ej: #0F172A, #1E293B, #991B1B, #1D4ED8)."
+    )
+
+    os.makedirs("anuncios_generados", exist_ok=True)
+    lista_variantes = disenos.get("variantes") or [
+        {"id": i + 1, "gancho": "EQUIPAMIENTO MOTOR UE", "angulo": f"Envío rápido desde {nombre_pais}", "color_hex": "#0F172A"}
+        for i in range(10)
+    ]
+    lista_variantes = lista_variantes[:10]
+
+    with open("anuncios_generados/canva_lote_10_versiones.csv", "w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(["ID", "Gancho_Principal", "Frase_Persuasiva", "Precio", "Imagen_URL"])
+        for idx, v in enumerate(lista_variantes):
+            foto_url = producto["fotos"][idx % len(producto["fotos"])]
+            writer.writerow([v.get("id", idx+1), v.get("gancho", ""), v.get("angulo", ""), f"{producto['precio_venta']}€", foto_url])
+
+    frames_video = []
+    try:
+        for idx, v in enumerate(lista_variantes):
+            foto_url = producto["fotos"][idx % len(producto["fotos"])]
+            img_bytes = requests.get(foto_url, timeout=12).content
+            img_base = Image.open(BytesIO(img_bytes)).convert("RGBA").resize((1080, 1080))
+
+            lienzo = img_base.copy()
+            draw = ImageDraw.Draw(lienzo)
+            color_fondo = v.get("color_hex", "#0F172A")
+            draw.rectangle([(0, 0), (1080, 130)], fill=color_fondo)
+            draw.text((40, 48), f"★ {v.get('gancho', 'TOP MOTOR').upper()} | {producto['precio_venta']}€ ★", fill="#FFFFFF")
+            draw.rectangle([(0, 960), (1080, 1080)], fill="#111827")
+            draw.text((40, 1005), f"ENVIO DESDE {nombre_pais.upper()} (3-7 DIAS) - DEVOLUCION 30 DIAS", fill="#10B981")
+
+            ruta_jpg = f"anuncios_generados/anuncio_v{v.get('id', idx+1)}.jpg"
+            lienzo_rgb = lienzo.convert("RGB")
+            lienzo_rgb.save(ruta_jpg, quality=92)
+
+            if idx < 5:
+                frame_vert = Image.new("RGB", (1088, 1920), color_fondo)
+                frame_vert.paste(lienzo_rgb, (4, 420))
+                arr_frame = np.array(frame_vert)
+                for _ in range(30):
+                    frames_video.append(arr_frame)
+
+        if frames_video:
+            imageio.mimsave("anuncios_generados/reel_euromotor_viral.mp4", frames_video, fps=15)
+            print("🎬 [Agente 2] Vídeo vertical MP4 generado con éxito.")
+    except Exception as e:
+        print(f"Aviso en renderizado multimedia: {e}")
+
+    return lista_variantes
+
+# ==============================================================================
+# AGENTE 3 (TIENDA MOTOR UE SIN ALEMANIA): SEO Top Ventas + Escudo Tarifa 0,00€
+# ==============================================================================
+def obtener_categorias_hoja_ebay_es(query_es, titulo_es=""):
+    print("📂 [Agente 3] Buscando subcategorías hoja válidas en eBay España (Tree 186)...")
+    categorias_validas = []
+    vistos = set()
+
+    token_tax = obtener_token_publico_ebay()
+    consultas = [query_es, titulo_es[:45], "accesorios coche", "accesorios moto"]
+
+    if token_tax:
+        headers_tax = {
+            "Authorization": f"Bearer {token_tax}",
+            "Accept": "application/json",
+            "Accept-Language": "es-ES"
+        }
+        for q in consultas:
+            q_clean = str(q).strip()
+            if not q_clean:
+                continue
+            try:
+                url_tax = f"https://api.ebay.com/commerce/taxonomy/v1/category_tree/186/get_category_suggestions?q={requests.utils.quote(q_clean)}"
+                r = requests.get(url_tax, headers=headers_tax, timeout=15)
+                if r.status_code == 200:
+                    data = r.json()
+                    for sug in data.get("categorySuggestions", [])[:4]:
+                        cat = sug.get("category", {})
+                        cid = str(cat.get("categoryId", "")).strip()
+                        cname = cat.get("categoryName", "")
+                        if cid and cid not in vistos:
+                            vistos.add(cid)
+                            categorias_validas.append((cid, cname))
+                if len(categorias_validas) >= 5:
+                    break
+            except Exception as e:
+                print(f"⚠️ Aviso Taxonomy API: {e}")
+
+    if categorias_validas:
+        resumen = ", ".join([f"{cid} ({cname})" for cid, cname in categorias_validas[:3]])
+        print(f"✅ [Agente 3] Subcategorías hoja detectadas en eBay ES: {resumen}")
+    return categorias_validas or [("33742", "Organizadores para coche"), ("179697", "Otros accesorios para moto")]
+
+def obtener_politicas_vendedor_ebay():
+    xml = """<?xml version="1.0" encoding="utf-8"?>
+    <GetUserPreferencesRequest xmlns="urn:ebay:apis:eBLBaseComponents">
+      <ShowSellerProfilePreferences>true</ShowSellerProfilePreferences>
+    </GetUserPreferencesRequest>"""
+    res_xml = ebay_xml_call("GetUserPreferences", xml)
+    perfiles = {"opted_in": False, "shipping": None, "return": None, "payment": None}
+
+    try:
+        root = ET.fromstring(res_xml)
+        ns = {"eb": "urn:ebay:apis:eBLBaseComponents"}
+        opted = root.find(".//eb:SellerProfilePreferences/eb:SellerProfileOptedIn", ns)
+        if opted is not None and opted.text == "true":
+            perfiles["opted_in"] = True
+
+        for prof in root.findall(".//eb:SupportedSellerProfile", ns):
+            ptype = prof.find("eb:ProfileType", ns)
+            pid = prof.find("eb:ProfileID", ns)
+            if ptype is None or pid is None:
+                continue
+            if ptype.text == "SHIPPING" and not perfiles["shipping"]:
+                perfiles["shipping"] = pid.text
+            elif ptype.text == "RETURN_POLICY" and not perfiles["return"]:
+                perfiles["return"] = pid.text
+            elif ptype.text == "PAYMENT" and not perfiles["payment"]:
+                perfiles["payment"] = pid.text
+
+        if perfiles["opted_in"]:
+            print(f"📋 [Agente 3] Políticas comerciales de eBay detectadas: Envío={perfiles['shipping']} | Devolución={perfiles['return']} | Pago={perfiles['payment']}")
+    except Exception as e:
+        print(f"Aviso leyendo políticas del vendedor: {e}")
+
+    return perfiles
+
+def normalizar_seo_listing(seo_raw, producto, texto_limpio):
+    if not isinstance(seo_raw, dict):
+        seo_raw = {}
+
+    pais_cod = producto.get("almacen", "ES")
+    nombre_pais = INFO_ALMACENES_UE.get(pais_cod, INFO_ALMACENES_UE["ES"])["nombre"]
+
+    titulo = (
+        seo_raw.get("titulo")
+        or seo_raw.get("title")
+        or seo_raw.get("Title")
+        or seo_raw.get("titulo_seo")
+        or f"{producto['titulo_en'][:55]} Universal"
+    ).strip()
+
+    for prohibida in ["gratis", "regalo", "oferta", "100%", "garantizado", "envio rapido", "original", "oem"]:
+        titulo = re.sub(rf"\b{prohibida}\b", "", titulo, flags=re.IGNORECASE).strip()
+    titulo = re.sub(r"\s+", " ", titulo)
+
+    if len(titulo) > 78:
+        titulo = titulo[:78].rsplit(" ", 1)[0]
+
+    descripcion = (
+        seo_raw.get("descripcion_html")
+        or seo_raw.get("description_html")
+        or seo_raw.get("descripcion")
+        or seo_raw.get("description")
+        or f"<p><b>Equipamiento y Accesorios de Motor - Envío desde {nombre_pais}</b></p><p>{texto_limpio[:500]}</p><ul><li>Compatibilidad universal para vehículo y uso diario.</li><li>Envío desde almacén europeo en {nombre_pais} (3 a 7 días laborables).</li><li>Devolución aceptada en 30 días.</li></ul>"
+    )
+    descripcion = re.sub(r"https?://\S+|www\.\S+", "", str(descripcion))
+
+    query_cat = (
+        seo_raw.get("query_categoria")
+        or seo_raw.get("category_query")
+        or "accesorios coche"
+    )
+
+    specifics = seo_raw.get("specifics")
+    if not isinstance(specifics, dict) or not specifics:
+        specifics = {
+            "Marca": "Sin marca",
+            "Tipo": "Accesorio universal",
+            "Color": "Negro",
+            "Material": "Alta resistencia"
+        }
+
+    defaults_seguros = {
+        "Marca": "Sin marca",
+        "Modelo": "Universal",
+        "Marca compatible": "Universal",
+        "Modelo compatible": "Universal",
+        "Ubicación en el vehículo": "Interior / Maletero"
+    }
+    for k_def, v_def in defaults_seguros.items():
+        if k_def not in specifics or not str(specifics[k_def]).strip():
+            specifics[k_def] = v_def
+
+    return {
+        "query_categoria": str(query_cat),
+        "titulo": titulo,
+        "descripcion_html": descripcion,
+        "specifics": specifics
+    }
+
+def construir_xml_publicacion(producto, seo, cat_id, specifics_xml, fotos_xml, perfiles_vendedor, incluir_mejor_oferta=True, root_tag="AddFixedPriceItemRequest"):
+    titulo_xml = limpiar_xml(seo["titulo"])
+    pais_cod = producto.get("almacen", "ES")
+    if pais_cod not in INFO_ALMACENES_UE:
+        pais_cod = "ES"
+    info_alm = INFO_ALMACENES_UE[pais_cod]
+
+    bloque_cp = f"<PostalCode>{info_alm['cp']}</PostalCode>" if info_alm.get("cp") else ""
+
+    bloque_politicas = ""
+    if perfiles_vendedor and perfiles_vendedor.get("opted_in"):
+        partes_perfil = []
+        if perfiles_vendedor.get("shipping"):
+            partes_perfil.append(f"<SellerShippingProfile><ShippingProfileID>{perfiles_vendedor['shipping']}</ShippingProfileID></SellerShippingProfile>")
+        if perfiles_vendedor.get("return"):
+            partes_perfil.append(f"<SellerReturnProfile><ReturnProfileID>{perfiles_vendedor['return']}</ReturnProfileID></SellerReturnProfile>")
+        if perfiles_vendedor.get("payment"):
+            partes_perfil.append(f"<SellerPaymentProfile><PaymentProfileID>{perfiles_vendedor['payment']}</PaymentProfileID></SellerPaymentProfile>")
+        if partes_perfil:
+            bloque_politicas = f"<SellerProfiles>{''.join(partes_perfil)}</SellerProfiles>"
+
+    bloque_mejor_oferta = ""
+    if incluir_mejor_oferta and producto["oferta_autoaceptar"] < producto["precio_venta"]:
+        bloque_mejor_oferta = f"""
+        <BestOfferDetails>
+          <BestOfferEnabled>true</BestOfferEnabled>
+        </BestOfferDetails>
+        <ListingDetails>
+          <BestOfferAutoAcceptPrice currencyID="EUR">{producto['oferta_autoaceptar']}</BestOfferAutoAcceptPrice>
+          <MinimumBestOfferPrice currencyID="EUR">{producto['oferta_minima']}</MinimumBestOfferPrice>
+        </ListingDetails>"""
+
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+    <{root_tag} xmlns="urn:ebay:apis:eBLBaseComponents">
+      <Item>
+        <SKU>{producto['sku']}</SKU>
+        <Title>{titulo_xml}</Title>
+        <Description><![CDATA[{seo['descripcion_html']}]]></Description>
+        <PrimaryCategory><CategoryID>{cat_id}</CategoryID></PrimaryCategory>
+        <StartPrice>{producto['precio_venta']}</StartPrice>
+        <ConditionID>1000</ConditionID>
+        <Country>{pais_cod}</Country>
+        {bloque_cp}
+        <Location>{info_alm['ubicacion']}</Location>
+        <Currency>EUR</Currency>
+        <DispatchTimeMax>{info_alm['dispatch']}</DispatchTimeMax>
+        <ListingDuration>GTC</ListingDuration>
+        <ListingType>FixedPriceItem</ListingType>
+        <Quantity>{STOCK_POR_ANUNCIO}</Quantity>
+        <PictureDetails>{fotos_xml}</PictureDetails>
+        <ItemSpecifics>{specifics_xml}</ItemSpecifics>
+        <ProductListingDetails>
+          <EAN>No aplicable</EAN>
+          <BrandMPN>
+            <Brand>Sin marca</Brand>
+            <MPN>No aplicable</MPN>
+          </BrandMPN>
+        </ProductListingDetails>
+        {bloque_mejor_oferta}
+        {bloque_politicas}
+        <Site>Spain</Site>
+      </Item>
+    </{root_tag}>"""
+
+def verificar_tarifa_cero_ebay(xml_verify):
+    """Comprueba con VerifyAddFixedPriceItem que la tarifa de inserción sea estrictamente 0,00€."""
+    res = ebay_xml_call("VerifyAddFixedPriceItem", xml_verify)
+    if "<Ack>Failure</Ack>" in res:
+        errores = [html.unescape(e) for e in re.findall(r"<LongMessage>(.*?)</LongMessage>", res)]
+        return False, " | ".join(errores) if errores else "Error validando anuncio en eBay"
+
+    try:
+        root = ET.fromstring(res)
+        ns = {"eb": "urn:ebay:apis:eBLBaseComponents"}
+        for fee_node in root.findall(".//eb:Fees/eb:Fee", ns):
+            name_el = fee_node.find("eb:Name", ns)
+            val_el = fee_node.find("eb:Fee", ns)
+            if name_el is not None and val_el is not None and name_el.text in ("InsertionFee", "ListingFee"):
+                importe = float(val_el.text or 0)
+                if importe > 0.0:
+                    return False, f"Tarifa de inserción detectada ({importe}€ > 0,00€) en esta categoría"
+    except Exception:
+        pass
+
+    return True, None
+
+def agente_3_publicar_tienda_europa(producto, perfiles):
+    pais_cod = producto.get("almacen", "ES")
+    nombre_pais = INFO_ALMACENES_UE.get(pais_cod, INFO_ALMACENES_UE["ES"])["nombre"]
+    print(f"🛒 [Agente 3 - EuroMotor Hub ({nombre_pais})] Preparando ficha SEO de motor...")
+
+    texto_limpio = BeautifulSoup(producto["descripcion_en"], "html.parser").get_text(" ", strip=True)[:800]
+    rivales_txt = "\n".join([f"- {t}" for t in producto.get("titulos_rivales", [])]) or "Sin referencias previas"
+
+    seo_raw = llamar_groq(
+        "Eres un experto en SEO y cumplimiento de políticas de automoción para eBay España. Prohibido usar marcas de coches/motos registradas (BMW, Audi, Yamaha, etc.), palabras promocionales como 'gratis', 'oferta', '100%', 'original', 'OEM' o URLs. Devuelve únicamente JSON válido.",
+        f"""Optimiza este accesorio de motor para eBay España superando a los anuncios mejor posicionados.
+Producto proveedor: {producto['titulo_en']}
+Detalles: {texto_limpio}
+País de envío: {nombre_pais}
+Títulos reales de competidores top en eBay España (úsalos para extraer las palabras clave exactas que buscan los conductores/moteros):
+{rivales_txt}
+
+Devuelve este JSON exacto:
+{{
+  "query_categoria": "2 palabras en español del accesorio de coche o moto",
+  "titulo": "Título descriptivo universal en español de 60 a 76 caracteres con palabras clave de automoción",
+  "descripcion_html": "<p><b>Accesorio Práctico y Resistente para Vehículo</b></p><p>Descripción clara, técnica y objetiva del producto en español.</p><ul><li>Instalación sencilla y ajuste universal</li><li>Materiales duraderos preparados para uso diario</li><li>Envío desde almacén europeo en {nombre_pais} (3 a 7 días laborables).</li></ul>",
+  "specifics": {{
+    "Marca": "Sin marca",
+    "Tipo": "Accesorio universal",
+    "Color": "Negro",
+    "Material": "Alta resistencia",
+    "Modelo": "Universal"
+  }}
+}}"""
+    )
+
+    seo = normalizar_seo_listing(seo_raw, producto, texto_limpio)
+    print(f"📝 [Agente 3] Título SEO generado: {seo['titulo']}")
+
+    candidatos_cat = obtener_categorias_hoja_ebay_es(seo["query_categoria"], seo["titulo"])
+    fotos_xml = "".join([f"<PictureURL>{url}</PictureURL>" for url in producto["fotos"][:8]])
+
+    specifics_xml = ""
+    for k, v in seo["specifics"].items():
+        k_limpio = limpiar_xml(k)
+        val_limpio = limpiar_xml(v)
+        if k_limpio and val_limpio:
+            specifics_xml += f"<NameValueList><Name>{k_limpio}</Name><Value>{val_limpio}</Value></NameValueList>"
+    specifics_xml += "<NameValueList><Name>MPN</Name><Value>No aplicable</Value></NameValueList>"
+    specifics_xml += "<NameValueList><Name>EAN</Name><Value>No aplicable</Value></NameValueList>"
+
+    ultimo_error = "No se pudo validar categoría a coste 0,00€."
+    ultima_cat = candidatos_cat[0][0]
+
+    for cid, cname in candidatos_cat[:3]:
+        ultima_cat = cid
+        print(f"🛡️ [Agente 3] Verificando tarifa 0,00€ en subcategoría {cid} ({cname})...")
+
+        usar_mejor_oferta = True
+        xml_verify = construir_xml_publicacion(producto, seo, cid, specifics_xml, fotos_xml, perfiles, incluir_mejor_oferta=True, root_tag="VerifyAddFixedPriceItemRequest")
+        tarifa_ok, error_verify = verificar_tarifa_cero_ebay(xml_verify)
+
+        if not tarifa_ok and error_verify and ("BestOffer" in error_verify or "mejor oferta" in error_verify.lower()):
+            usar_mejor_oferta = False
+            xml_verify = construir_xml_publicacion(producto, seo, cid, specifics_xml, fotos_xml, perfiles, incluir_mejor_oferta=False, root_tag="VerifyAddFixedPriceItemRequest")
+            tarifa_ok, error_verify = verificar_tarifa_cero_ebay(xml_verify)
+
+        if not tarifa_ok:
+            ultimo_error = error_verify
+            print(f"⚠️ Descartada subcategoría {cid}: {ultimo_error}")
+            if es_error_alta_vendedor(ultimo_error) or es_error_limite_vendedor(ultimo_error) or "vendedor pueden estar infringiendo" in ultimo_error.lower():
+                break
+            continue
+
+        print(f"🚀 [Agente 3] Tarifa 0,00€ confirmada. Publicando en {cid} ({cname}) desde {nombre_pais}...")
+        xml_pub = construir_xml_publicacion(producto, seo, cid, specifics_xml, fotos_xml, perfiles, incluir_mejor_oferta=usar_mejor_oferta, root_tag="AddFixedPriceItemRequest")
+        res = ebay_xml_call("AddFixedPriceItem", xml_pub)
+
+        match_id = re.search(r"<ItemID>(\d+)</ItemID>", res)
+        if match_id:
+            print(f"🎉 [Agente 3] ¡PUBLICADO EN EUROMOTOR HUB! ItemID: {match_id.group(1)}")
+            return seo, match_id.group(1), cid, None
+
+        errores = [html.unescape(e) for e in re.findall(r"<LongMessage>(.*?)</LongMessage>", res)]
+        ultimo_error = " | ".join(errores) if errores else html.unescape(res[:500])
+        print(f"⚠️ Aviso eBay en {cid}: {ultimo_error}")
+
+        if es_error_alta_vendedor(ultimo_error) or es_error_limite_vendedor(ultimo_error) or "vendedor pueden estar infringiendo" in ultimo_error.lower():
+            break
+
+    return seo, "ERROR_EBAY", ultima_cat, ultimo_error
+
+# ==============================================================================
+# AGENTE 7 (RESUMEN DE CANALES ACTIVOS): Prepara distribución orgánica
+# ==============================================================================
+def agente_7_resumen_canales(producto, seo, item_id):
+    pais_cod = producto.get("almacen", "ES")
+    nombre_pais = INFO_ALMACENES_UE.get(pais_cod, INFO_ALMACENES_UE["ES"])["nombre"]
+    canales_activos = [
+        f"eBay ES + UE (Salida {nombre_pais})",
+        "Mejor Oferta Automática",
+        "Pack 10 Anuncios + Reel MP4 + Canva CSV"
+    ]
+    return ", ".join(canales_activos)
+
+# ==============================================================================
+# AGENTE 5 (CLIENTES): Atención automática 24/7
+# ==============================================================================
+def agente_5_atencion_clientes():
+    if not EBAY_ACTIVE_TOKEN:
+        return
+    try:
+        xml = """<?xml version="1.0" encoding="utf-8"?>
+        <GetMemberMessagesRequest xmlns="urn:ebay:apis:eBLBaseComponents">
+          <MailMessageType>AskSellerQuestion</MailMessageType>
+          <MessageStatus>Unanswered</MessageStatus>
+        </GetMemberMessagesRequest>"""
+        res_xml = ebay_xml_call("GetMemberMessages", xml)
+
+        root = ET.fromstring(res_xml)
+        ns = {"eb": "urn:ebay:apis:eBLBaseComponents"}
+        for msg in root.findall(".//eb:MemberMessageExchange", ns):
+            try:
+                msg_id = msg.find(".//eb:MessageID", ns).text
+                sender = msg.find(".//eb:SenderID", ns).text
+                item_id = msg.find(".//eb:ItemID", ns).text
+                pregunta = msg.find(".//eb:Body", ns).text
+
+                borrador = llamar_groq(
+                    "Eres soporte de EuroMotor Hub en eBay España. Sé amable, claro y directo. Enviamos desde nuestros almacenes de la Unión Europea (España, Francia o Polonia) con seguimiento en 3-7 días laborables y 30 días de devolución.",
+                    f"El comprador '{sender}' pregunta: '{pregunta}'. Redacta la respuesta lista para enviar:",
+                    json_mode=False
+                )
+
+                if borrador:
+                    reply_xml = f"""<?xml version="1.0" encoding="utf-8"?>
+                    <AddMemberMessageRTQRequest xmlns="urn:ebay:apis:eBLBaseComponents">
+                      <ItemID>{item_id}</ItemID>
+                      <MemberMessage>
+                        <Body>{limpiar_xml(borrador)}</Body>
+                        <ParentMessageID>{msg_id}</ParentMessageID>
+                        <RecipientID>{sender}</RecipientID>
+                      </MemberMessage>
+                    </AddMemberMessageRTQRequest>"""
+                    ebay_xml_call("AddMemberMessageRTQ", reply_xml)
+            except Exception:
+                continue
+    except Exception:
+        pass
+
+# ==============================================================================
+# EJECUCIÓN MAESTRA DE LOS 7 AGENTES EUROMOTOR HUB
+# ==============================================================================
+if __name__ == "__main__":
+    print("=== ARRANCANDO EUROMOTOR HUB PRO: PARTICULAR + MOTOR UE (ES/FR/PL - SIN DE) ===")
+
+    # 1. Vigilancia obligatoria (0,00€): rotación rápida 10d + escudo CJ + pedidos + trackings + mensajes
+    skus_activos, titulos_activos, podados, ganadores = agente_6_datos_podar_catalogo()
+    pedidos_nuevos, trackings_subidos = agente_4_pedidos_y_tracking_automatico()
+    agente_5_atencion_clientes()
+
+    # 2. Publicación escalonada en cada ciclo (3/día: 09:17h, 15:23h, 20:37h) hasta llenar cupo Particular
+    if PAUSAR_PUBLICACIONES:
+        print("⏸️ [Modo Solo Vigilancia] PAUSAR_PUBLICACIONES=True: 0€ gasto en anuncios nuevos.")
+    elif len(titulos_activos) >= MAX_ANUNCIOS_ACTIVOS:
+        print(f"🛑 [Cupo Particular Completo] Ya hay {len(titulos_activos)}/{MAX_ANUNCIOS_ACTIVOS} anuncios activos. Esperando venta o rotación 10d.")
+    else:
+        perfiles = obtener_politicas_vendedor_ebay()
+        candidatos = agente_1_cazar_candidatos_motor(skus_activos, titulos_activos, max_candidatos=6)
+
+        publicado_ok = False
+        ultimo_error = "No hubo candidatos competitivos con margen blindado hoy en ES, FR o PL."
+
+        for cand in candidatos:
+            seo, item_id, cat_id, error_ebay = agente_3_publicar_tienda_europa(cand, perfiles)
+            if not error_ebay and item_id != "ERROR_EBAY":
+                agente_2_diseno_multimedia(cand)
+                canales = agente_7_resumen_canales(cand, seo, item_id)
+
+                nombre_alm = INFO_ALMACENES_UE.get(cand["almacen"], INFO_ALMACENES_UE["ES"])["nombre"]
+                texto_ganadores = ", ".join(ganadores[:3]) if ganadores else "Calentando primeras ventas"
+                txt_comp = f"{cand['mediana_comp']}€ (-{cand['ventaja_precio']}€ vs rivales)" if cand.get("mediana_comp") else "Sin rivales directos"
+                total_tras_subida = len(titulos_activos) + 1
+
+                informe = (
+                    f"🟢 EUROMOTOR HUB — ACCESORIO PUBLICADO (0,00€ INSERCIÓN)\n\n"
+                    f"🏍️ Producto: {seo['titulo']} ({STOCK_POR_ANUNCIO} uds.)\n"
+                    f"📊 Cupo Particular: {total_tras_subida}/{MAX_ANUNCIOS_ACTIVOS} activos\n"
+                    f"🏭 Almacén real: {cand['almacen']} ({nombre_alm})\n"
+                    f"💶 PVP: {cand['precio_venta']}€ (Rivales: {txt_comp} | Auto-oferta desde {cand['oferta_autoaceptar']}€)\n"
+                    f"🧾 Costes cubiertos: Prod {cand['coste_cj']}€ + Envío {cand['envio_real_ue']}€ + Colchón comisiones {round(cand['comision_ebay'] + cand['coste_promo'], 2)}€\n"
+                    f"💰 Beneficio limpio garantizado: +{cand['beneficio_neto']}€\n"
+                    f"🌍 Activo en: {canales}\n"
+                    f"✂️ Rotados hoy: {podados} | 🚚 Pedidos: {pedidos_nuevos} | 📦 Trackings: {trackings_subidos}\n"
+                    f"👑 Ganadores: {texto_ganadores}"
+                )
+                enviar_telegram(
+                    informe,
+                    botones=[[
+                        {"text": "🚀 Ver Anuncio en EuroMotor Hub", "url": f"https://www.ebay.es/itm/{item_id}"}
+                    ]]
+                )
+                publicado_ok = True
+                break
+            else:
+                ultimo_error = error_ebay
+                if es_error_alta_vendedor(ultimo_error):
+                    print("🛑 [Alta Vendedor Incompleta] eBay exige completar IBAN/DNI/SMS en ebay.es antes de usar la API.")
+                    break
+                if es_error_limite_vendedor(ultimo_error):
+                    print(f"📊 [Límite Inicial Particular] eBay ha frenado en {len(titulos_activos)} anuncios activos.")
+                    break
+                print("⏭️ Probando siguiente candidato de motor...")
+
+        if not publicado_ok:
+            if es_error_alta_vendedor(ultimo_error):
+                enviar_telegram(
+                    "🔐 COMPLETA TU ALTA DE VENDEDOR EN EBAY.ES\n\n"
+                    "eBay bloquea las subidas automáticas hasta que completes tu perfil de cobros (IBAN español, DNI y SMS) desde el navegador.\n"
+                    "👉 Entra en ebay.es > Vender > Poner un artículo en venta, completa los datos como Particular y vuelve a lanzar el bot."
+                )
+            elif es_error_limite_vendedor(ultimo_error):
+                enviar_telegram(
+                    f"📊 CUPO INICIAL DE CUENTA PARTICULAR ALCANZADO ({len(titulos_activos)} activos)\n\n"
+                    f"eBay ha aplicado tu límite inicial de vendedor nuevo.\n"
+                    f"El bot sigue activo vigilando pedidos, trackings y rotando los anuncios que lleven {DIAS_PODA_SIN_VENTAS} días sin vender hasta que te amplíen el cupo."
+                )
+            else:
+                enviar_telegram(
+                    f"⚠️ AVISO DE EUROMOTOR HUB AL PUBLICAR:\n{ultimo_error}\n\n"
+                    f"El bot lo volverá a intentar automáticamente en el próximo ciclo."
+                )
+
+    print("=== CICLO EUROMOTOR HUB COMPLETADO ===")
