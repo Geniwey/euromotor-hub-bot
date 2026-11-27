@@ -91,6 +91,104 @@ PALABRAS_PROHIBIDAS_UE = {
     "ferrari", "lamborghini", "tesla", "bosch", "brembo", "akrapovic", "michelin", "pirelli"
 }
 
+# Diccionario bilingüe de conceptos para detectar productos repetidos (EN <-> ES)
+MAPA_CONCEPTOS_MOTOR = {
+    "windshield": "WINDSHIELD", "windscreen": "WINDSHIELD", "parabrisas": "WINDSHIELD", "luna": "WINDSHIELD",
+    "cover": "COVER", "covers": "COVER", "cobertura": "COVER", "funda": "COVER", "cubierta": "COVER", "protector": "COVER",
+    "snow": "SNOW", "nieve": "SNOW", "ice": "ICE", "hielo": "ICE", "frost": "ICE", "escarcha": "ICE", "heladas": "ICE",
+    "sunshade": "SUNSHADE", "sunshades": "SUNSHADE", "parasol": "SUNSHADE", "parasoles": "SUNSHADE", "visor": "SUNSHADE",
+    "organizer": "ORGANIZER", "organizers": "ORGANIZER", "organizador": "ORGANIZER", "organizadores": "ORGANIZER",
+    "storage": "ORGANIZER", "almacenamiento": "ORGANIZER", "bolsillo": "ORGANIZER",
+    "trunk": "TRUNK", "maletero": "TRUNK", "boot": "TRUNK",
+    "holder": "HOLDER", "mount": "HOLDER", "stand": "HOLDER", "bracket": "HOLDER", "soporte": "HOLDER", "sujecion": "HOLDER",
+    "phone": "PHONE", "mobile": "PHONE", "cellphone": "PHONE", "smartphone": "PHONE", "movil": "PHONE", "telefono": "PHONE",
+    "vent": "VENT", "airvent": "VENT", "rejilla": "VENT", "ventilacion": "VENT",
+    "dashboard": "DASHBOARD", "salpicadero": "DASHBOARD", "tablero": "DASHBOARD",
+    "seat": "SEAT", "seats": "SEAT", "asiento": "SEAT", "asientos": "SEAT",
+    "gap": "GAP", "filler": "GAP", "crevice": "GAP", "ranura": "GAP", "hueco": "GAP", "rellenador": "GAP",
+    "cushion": "CUSHION", "pillow": "CUSHION", "cojin": "CUSHION", "almohada": "CUSHION", "respaldo": "CUSHION",
+    "headrest": "HEADREST", "reposacabezas": "HEADREST", "cabecero": "HEADREST",
+    "armrest": "ARMREST", "reposabrazos": "ARMREST", "apoyabrazos": "ARMREST", "console": "ARMREST", "consola": "ARMREST",
+    "steering": "STEERING", "wheel": "STEERING", "volante": "STEERING",
+    "tire": "TIRE", "tires": "TIRE", "tyre": "TIRE", "tyres": "TIRE", "neumatico": "TIRE", "neumaticos": "TIRE", "rueda": "TIRE",
+    "valve": "VALVE", "valves": "VALVE", "valvula": "VALVE", "valvulas": "VALVE", "tapon": "VALVE", "tapones": "VALVE",
+    "net": "NET", "mesh": "NET", "cargo": "NET", "red": "NET", "malla": "NET", "equipaje": "NET",
+    "handlebar": "HANDLEBAR", "handlebars": "HANDLEBAR", "manillar": "HANDLEBAR",
+    "saddlebag": "SADDLEBAG", "saddlebags": "SADDLEBAG", "alforja": "SADDLEBAG", "alforjas": "SADDLEBAG",
+    "bag": "BAG", "pouch": "BAG", "bolsa": "BAG", "mochila": "BAG",
+    "cleaning": "CLEANING", "clean": "CLEANING", "brush": "CLEANING", "duster": "CLEANING", "limpieza": "CLEANING", "cepillo": "CLEANING", "plumero": "CLEANING",
+    "wiper": "WIPER", "wipers": "WIPER", "limpiaparabrisas": "WIPER", "escobilla": "WIPER", "escobillas": "WIPER",
+    "mirror": "MIRROR", "rearview": "MIRROR", "espejo": "MIRROR", "retrovisor": "MIRROR",
+    "hook": "HOOK", "hooks": "HOOK", "hanger": "HOOK", "gancho": "HOOK", "ganchos": "HOOK", "percha": "HOOK",
+    "trash": "TRASH", "garbage": "TRASH", "bin": "TRASH", "basura": "TRASH", "papelera": "TRASH",
+    "cup": "CUP", "drink": "CUP", "bottle": "CUP", "vaso": "CUP", "vasos": "CUP", "bebida": "CUP", "portavasos": "CUP",
+    "pedal": "PEDAL", "pedals": "PEDAL", "pedales": "PEDAL",
+    "kickstand": "KICKSTAND", "caballete": "KICKSTAND", "pata": "KICKSTAND",
+    "mudguard": "MUDGUARD", "fender": "MUDGUARD", "guardabarros": "MUDGUARD",
+    "towing": "TOWING", "tow": "TOWING", "remolque": "TOWING", "eslinga": "TOWING",
+    "mat": "MAT", "mats": "MAT", "alfombrilla": "MAT", "alfombrillas": "MAT", "esterilla": "MAT"
+}
+
+# Categorías genéricas que por sí solas no bloquean (ej: funda de asiento != funda de parabrisas)
+CONCEPTOS_GENERICOS_MOTOR = {
+    "COVER", "ORGANIZER", "HOLDER", "BAG", "CLEANING", "HOOK", "MAT", "CUSHION", "NET"
+}
+
+def normalizar_texto_sin_tildes(texto):
+    reemplazos = (("á", "a"), ("é", "e"), ("í", "i"), ("ó", "o"), ("ú", "u"), ("ü", "u"), ("ñ", "n"))
+    t = str(texto or "").lower()
+    for a, b in reemplazos:
+        t = t.replace(a, b)
+    return t
+
+def extraer_conceptos_motor(titulo):
+    t = normalizar_texto_sin_tildes(titulo)
+    palabras = re.findall(r"[a-z0-9]+", t)
+    conceptos = set()
+    for p in palabras:
+        if p in MAPA_CONCEPTOS_MOTOR:
+            conceptos.add(MAPA_CONCEPTOS_MOTOR[p])
+    return conceptos
+
+def es_producto_repetido(titulo_candidato, lista_titulos_existentes):
+    """Comprueba si un producto es idéntico o del mismo tipo que otro ya activo en eBay."""
+    conceptos_cand = extraer_conceptos_motor(titulo_candidato)
+    especificos_cand = conceptos_cand - CONCEPTOS_GENERICOS_MOTOR
+
+    stop_words = {
+        "para", "con", "sin", "por", "los", "las", "del", "una", "uno", "coche", "moto",
+        "universal", "ajuste", "capas", "uds", "pack", "car", "auto", "motorcycle", "for", "and", "the"
+    }
+    palabras_cand = {
+        w for w in re.findall(r"[a-z0-9]+", normalizar_texto_sin_tildes(titulo_candidato))
+        if len(w) >= 4 and w not in stop_words
+    }
+
+    for tit_ex in lista_titulos_existentes:
+        conceptos_ex = extraer_conceptos_motor(tit_ex)
+        especificos_ex = conceptos_ex - CONCEPTOS_GENERICOS_MOTOR
+
+        # 1. Coincidencia semántica bilingüe (ej: Windshield+Cover == Parabrisas+Cobertura)
+        comunes_total = conceptos_cand.intersection(conceptos_ex)
+        comunes_especificos = especificos_cand.intersection(especificos_ex)
+        if len(comunes_especificos) >= 1 and len(comunes_total) >= 2:
+            return True
+        if len(comunes_especificos) >= 2:
+            return True
+
+        # 2. Coincidencia léxica directa (ej: dos títulos en español o dos en inglés muy parecidos)
+        palabras_ex = {
+            w for w in re.findall(r"[a-z0-9]+", normalizar_texto_sin_tildes(tit_ex))
+            if len(w) >= 4 and w not in stop_words
+        }
+        if palabras_cand and palabras_ex:
+            comunes_lex = palabras_cand.intersection(palabras_ex)
+            ratio = len(comunes_lex) / min(len(palabras_cand), len(palabras_ex))
+            if len(comunes_lex) >= 3 and ratio >= 0.50:
+                return True
+
+    return False
+
 # ==============================================================================
 # MÓDULO 0: AUTO-DETECCIÓN DE CREDENCIALES, MODELOS IA Y UTILIDADES
 # ==============================================================================
@@ -784,7 +882,7 @@ def agente_4_pedidos_y_tracking_automatico():
     return pedidos_tramitados, trackings_subidos
 
 # ==============================================================================
-# AGENTE 1 (CAZADOR DE ACCESORIOS MOTOR UE): Busca en ES, FR y PL sin Alemania
+# AGENTE 1 (CAZADOR DE ACCESORIOS MOTOR UE): Busca en ES, FR y PL sin duplicados
 # ==============================================================================
 def es_producto_seguro_motor_ue(titulo_en, categoria_cj=""):
     texto_completo = f"{titulo_en} {categoria_cj}".lower()
@@ -794,7 +892,7 @@ def es_producto_seguro_motor_ue(titulo_en, categoria_cj=""):
     return len(palabras.intersection(PALABRAS_OBLIGATORIAS_MOTOR)) > 0
 
 def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, max_candidatos=6):
-    print("🔍 [Agente 1 - Radar Motor UE] Buscando accesorios reales de coche/moto en ES, FR y PL...")
+    print("🔍 [Agente 1 - Radar Motor UE] Buscando accesorios distintos de coche/moto en ES, FR y PL...")
     headers_cj = {"CJ-Access-Token": CJ_ACCESS_TOKEN}
     lista_keywords = [
         "car organizer",
@@ -815,11 +913,16 @@ def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, max_candi
         "motorcycle handlebar bag"
     ]
     random.shuffle(lista_keywords)
+
+    almacenes_rotados = list(ALMACENES_UE_PERMITIDOS)
+    random.shuffle(almacenes_rotados)
+
     candidatos = []
     vistos = set(skus_excluidos)
-    stats = {"revisados": 0, "filtro_motor": 0, "precio_fuera": 0, "sin_variante": 0, "margen_bajo": 0, "caro_vs_ebay": 0}
+    titulos_referencia = list(titulos_excluidos)
+    stats = {"revisados": 0, "filtro_motor": 0, "duplicados": 0, "precio_fuera": 0, "sin_variante": 0, "margen_bajo": 0, "caro_vs_ebay": 0}
 
-    for pais in ALMACENES_UE_PERMITIDOS:
+    for pais in almacenes_rotados:
         for kw in lista_keywords:
             time.sleep(1.0)
             url_cj = f"https://developers.cjdropshipping.com/api2.0/v1/product/list?countryCode={pais}&pageNum=1&pageSize=30&keyword={requests.utils.quote(kw)}"
@@ -847,7 +950,9 @@ def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, max_candi
                     stats["filtro_motor"] += 1
                     continue
 
-                if any(titulo_en.lower()[:25] in t for t in titulos_excluidos):
+                if es_producto_repetido(titulo_en, titulos_referencia):
+                    stats["duplicados"] += 1
+                    print(f"🔁 Descartado por producto repetido en catálogo: {titulo_en[:45]}")
                     continue
 
                 precio_raw = str(prod.get("sellPrice", "0")).split("-")[0].strip()
@@ -911,6 +1016,7 @@ def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, max_candi
                 ventaja_precio = round((mediana_comp - eco["precio_venta"]), 2) if mediana_comp else 0.0
 
                 print(f"✅ [Candidato Válido #{len(candidatos)+1}] ({pais}) {titulo_en[:45]} | Coste CJ: {eco['coste_cj']}€ + Envío: {eco['envio_real_ue']}€ -> PVP: {eco['precio_venta']}€ (+{eco['beneficio_neto']}€)")
+                titulos_referencia.append(titulo_en)
                 candidatos.append({
                     "sku": pid,
                     "vid": vid,
@@ -935,18 +1041,21 @@ def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, max_candi
                     "titulos_rivales": titulos_rivales
                 })
 
-                if len(candidatos) >= max_candidatos:
-                    candidatos.sort(
-                        key=lambda x: (
-                            x["mediana_comp"] is not None and x["ventaja_precio"] > 0,
-                            x["beneficio_neto"],
-                            x["listed_num"]
-                        ),
-                        reverse=True
-                    )
-                    return candidatos
+                # Máximo 1 candidato válido por keyword para garantizar variedad real de catálogo
+                break
 
-    print(f"📊 [Resumen Radar CJ] Revisados: {stats['revisados']} | No-motor/VeRO: {stats['filtro_motor']} | Precio fuera: {stats['precio_fuera']} | Sin variante/foto: {stats['sin_variante']} | Margen bajo: {stats['margen_bajo']} | Caro vs eBay: {stats['caro_vs_ebay']}")
+            if len(candidatos) >= max_candidatos:
+                candidatos.sort(
+                    key=lambda x: (
+                        x["mediana_comp"] is not None and x["ventaja_precio"] > 0,
+                        x["beneficio_neto"],
+                        x["listed_num"]
+                    ),
+                    reverse=True
+                )
+                return candidatos
+
+    print(f"📊 [Resumen Radar CJ] Revisados: {stats['revisados']} | No-motor/VeRO: {stats['filtro_motor']} | Repetidos: {stats['duplicados']} | Precio fuera: {stats['precio_fuera']} | Sin variante/foto: {stats['sin_variante']} | Margen bajo: {stats['margen_bajo']} | Caro vs eBay: {stats['caro_vs_ebay']}")
     candidatos.sort(
         key=lambda x: (
             x["mediana_comp"] is not None and x["ventaja_precio"] > 0,
@@ -1245,7 +1354,7 @@ def verificar_tarifa_cero_ebay(xml_verify):
 
     return True, None
 
-def agente_3_publicar_tienda_europa(producto, perfiles):
+def agente_3_publicar_tienda_europa(producto, perfiles, titulos_activos=None):
     pais_cod = producto.get("almacen", "ES")
     nombre_pais = INFO_ALMACENES_UE.get(pais_cod, INFO_ALMACENES_UE["ES"])["nombre"]
     print(f"🛒 [Agente 3 - EuroMotor Hub ({nombre_pais})] Preparando ficha SEO de motor...")
@@ -1279,6 +1388,10 @@ Devuelve este JSON exacto:
 
     seo = normalizar_seo_listing(seo_raw, producto, texto_limpio)
     print(f"📝 [Agente 3] Título SEO generado: {seo['titulo']}")
+
+    if titulos_activos and es_producto_repetido(seo["titulo"], titulos_activos):
+        print(f"🔁 [Agente 3] Título SEO bloqueado por similitud con anuncio ya activo: {seo['titulo']}")
+        return seo, "ERROR_EBAY", "0", "Producto repetido detectado tras generar título SEO."
 
     candidatos_cat = obtener_categorias_hoja_ebay_es(seo["query_categoria"], seo["titulo"])
     fotos_xml = "".join([f"<PictureURL>{url}</PictureURL>" for url in producto["fotos"][:8]])
@@ -1412,10 +1525,10 @@ if __name__ == "__main__":
         candidatos = agente_1_cazar_candidatos_motor(skus_activos, titulos_activos, max_candidatos=6)
 
         publicado_ok = False
-        ultimo_error = "No hubo candidatos competitivos con margen blindado hoy en ES, FR o PL."
+        ultimo_error = "No hubo candidatos nuevos distintos con margen blindado hoy en ES, FR o PL."
 
         for cand in candidatos:
-            seo, item_id, cat_id, error_ebay = agente_3_publicar_tienda_europa(cand, perfiles)
+            seo, item_id, cat_id, error_ebay = agente_3_publicar_tienda_europa(cand, perfiles, titulos_activos)
             if not error_ebay and item_id != "ERROR_EBAY":
                 agente_2_diseno_multimedia(cand)
                 canales = agente_7_resumen_canales(cand, seo, item_id)
