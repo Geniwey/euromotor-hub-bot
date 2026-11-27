@@ -58,30 +58,26 @@ INFO_ALMACENES_UE = {
     "PL": {"nombre": "Polonia", "ubicacion": "Varsovia, Polonia", "cp": None, "dispatch": 3},
 }
 
-# Palabras obligatorias en título o categoría CJ para confirmar que es accesorio real de motor
+# Palabras estrictamente de automoción/moto para evitar artículos de baño, hogar o decoración
 PALABRAS_OBLIGATORIAS_MOTOR = {
     "car", "cars", "auto", "automobile", "automobiles", "automotive", "vehicle", "vehicles",
     "truck", "trucks", "suv", "van", "motorcycle", "motorcycles", "motorbike", "motorbikes",
-    "moto", "scooter", "scooters", "bike", "bicycle", "dashboard", "windshield", "windscreen",
-    "trunk", "boot", "seat", "seats", "steering", "tire", "tires", "tyre", "tyres",
-    "wheel", "wheels", "visor", "bumper", "fender", "rearview", "mirror", "console",
-    "headrest", "armrest", "pedal", "pedals", "gear", "shifter", "sunshade", "sunshades",
-    "cargo", "roof", "wiper", "wipers", "obd", "obd2", "detailing", "microfiber",
-    "valve", "saddlebag", "saddlebags", "handlebar", "handlebars", "kickstand", "mudguard",
-    "license", "plate", "towing", "tow", "garage", "mount", "holder", "bracket", "organizer",
-    "cushion", "mat", "mats", "liner", "hook", "hanger", "freshener", "inflator", "gauge",
-    "cover", "covers", "gap", "filler", "cup", "ashtray", "trash", "keychain", "strap",
-    "straps", "net", "nets", "rack", "bag", "bags", "box", "storage", "towel", "sponge",
-    "brush", "wash", "washing", "wax", "polish", "repair", "tool", "tools"
+    "moto", "scooter", "scooters", "dashboard", "windshield", "windscreen", "trunk",
+    "seat", "seats", "steering", "tire", "tires", "tyre", "tyres", "wheel", "wheels",
+    "visor", "bumper", "fender", "rearview", "console", "headrest", "armrest",
+    "pedal", "pedals", "shifter", "sunshade", "sunshades", "wiper", "wipers",
+    "obd", "obd2", "detailing", "saddlebag", "saddlebags", "handlebar", "handlebars",
+    "kickstand", "mudguard", "towing", "tow"
 }
 
-# Palabras bloqueadas por seguridad UE, homologación vial, artículos ajenos al motor y VeRO
+# Palabras bloqueadas por seguridad UE, homologación vial, hogar/baño y marcas VeRO
 PALABRAS_PROHIBIDAS_UE = {
     "toy", "toys", "children", "child", "kids", "baby", "infant", "doll",
     "battery", "batteries", "lithium", "powerbank", "knife", "knives", "blade",
     "laser", "medical", "therapy", "massage", "massager", "supplement", "vitamin", "cream",
     "serum", "cosmetic", "perfume", "cbd", "vape", "smoke", "weapon", "gun",
     "airbag", "helmet", "helmets", "brake", "brakes", "headlight", "xenon", "hid",
+    "bathroom", "toilet", "shower", "polyresin", "photo", "frame", "frames", "wall",
     "bed", "beds", "bedding", "sheet", "sheets", "duvet", "curtain", "curtains", "sofa",
     "couch", "kitchen", "baking", "pan", "cookware", "clock", "watch", "watches", "jewelry",
     "ring", "necklace", "bracelet", "dress", "shirt", "tshirt", "pants", "jeans", "shoes",
@@ -286,6 +282,18 @@ def es_error_limite_vendedor(mensaje_error):
         "límite mensual"
     ]
     return any(k in msg for k in claves_limite)
+
+def es_error_alta_vendedor(mensaje_error):
+    msg = str(mensaje_error or "").lower()
+    claves_alta = [
+        "necesitamos información adicional",
+        "necesitamos informacion adicional",
+        "crear una cuenta de vendedor",
+        "create a seller account",
+        "seller registration",
+        "managed payments"
+    ]
+    return any(k in msg for k in claves_alta)
 
 def ebay_xml_call(call_name, xml_body):
     headers = {
@@ -793,7 +801,7 @@ def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, max_candi
         "trunk organizer",
         "car holder",
         "motorcycle holder",
-        "phone mount",
+        "car phone mount",
         "car cover",
         "motorcycle cover",
         "car sunshade",
@@ -801,10 +809,10 @@ def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, max_candi
         "car cleaning",
         "tire valve",
         "seat gap",
-        "seat cushion",
+        "car seat cushion",
         "cargo net",
         "windshield cover",
-        "handlebar bag"
+        "motorcycle handlebar bag"
     ]
     random.shuffle(lista_keywords)
     candidatos = []
@@ -1136,6 +1144,8 @@ def normalizar_seo_listing(seo_raw, producto, texto_limpio):
     defaults_seguros = {
         "Marca": "Sin marca",
         "Modelo": "Universal",
+        "Marca compatible": "Universal",
+        "Modelo compatible": "Universal",
         "Ubicación en el vehículo": "Interior / Maletero"
     }
     for k_def, v_def in defaults_seguros.items():
@@ -1301,7 +1311,7 @@ Devuelve este JSON exacto:
         if not tarifa_ok:
             ultimo_error = error_verify
             print(f"⚠️ Descartada subcategoría {cid}: {ultimo_error}")
-            if es_error_limite_vendedor(ultimo_error) or "vendedor pueden estar infringiendo" in ultimo_error.lower():
+            if es_error_alta_vendedor(ultimo_error) or es_error_limite_vendedor(ultimo_error) or "vendedor pueden estar infringiendo" in ultimo_error.lower():
                 break
             continue
 
@@ -1318,7 +1328,7 @@ Devuelve este JSON exacto:
         ultimo_error = " | ".join(errores) if errores else html.unescape(res[:500])
         print(f"⚠️ Aviso eBay en {cid}: {ultimo_error}")
 
-        if es_error_limite_vendedor(ultimo_error) or "vendedor pueden estar infringiendo" in ultimo_error.lower():
+        if es_error_alta_vendedor(ultimo_error) or es_error_limite_vendedor(ultimo_error) or "vendedor pueden estar infringiendo" in ultimo_error.lower():
             break
 
     return seo, "ERROR_EBAY", ultima_cat, ultimo_error
@@ -1437,13 +1447,22 @@ if __name__ == "__main__":
                 break
             else:
                 ultimo_error = error_ebay
+                if es_error_alta_vendedor(ultimo_error):
+                    print("🛑 [Alta Vendedor Incompleta] eBay exige completar IBAN/DNI/SMS en ebay.es antes de usar la API.")
+                    break
                 if es_error_limite_vendedor(ultimo_error):
                     print(f"📊 [Límite Inicial Particular] eBay ha frenado en {len(titulos_activos)} anuncios activos.")
                     break
                 print("⏭️ Probando siguiente candidato de motor...")
 
         if not publicado_ok:
-            if es_error_limite_vendedor(ultimo_error):
+            if es_error_alta_vendedor(ultimo_error):
+                enviar_telegram(
+                    "🔐 COMPLETA TU ALTA DE VENDEDOR EN EBAY.ES\n\n"
+                    "eBay bloquea las subidas automáticas hasta que completes tu perfil de cobros (IBAN español, DNI y SMS) desde el navegador.\n"
+                    "👉 Entra en ebay.es > Vender > Poner un artículo en venta, completa los datos como Particular y vuelve a lanzar el bot."
+                )
+            elif es_error_limite_vendedor(ultimo_error):
                 enviar_telegram(
                     f"📊 CUPO INICIAL DE CUENTA PARTICULAR ALCANZADO ({len(titulos_activos)} activos)\n\n"
                     f"eBay ha aplicado tu límite inicial de vendedor nuevo.\n"
