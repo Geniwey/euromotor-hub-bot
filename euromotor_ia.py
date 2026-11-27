@@ -22,7 +22,7 @@ from io import BytesIO
 # ==============================================================================
 PAUSAR_PUBLICACIONES = False      # False = Sube 1 anuncio por ciclo (3/día) hasta llenar cupo Particular
 MAX_ANUNCIOS_ACTIVOS = 25         # Techo simultáneo (con rotación 10d usa ~75 de los 150 gratis/mes)
-STOCK_POR_ANUNCIO = 1             # 1 ud. por anuncio para maximizar variedad de referencias dentro del cupo
+STOCK_POR_ANUNCIO = 3             # 3 uds. por anuncio: permite compra en pareja, mantiene SEO tras venta y cuida límites
 DIAS_PODA_SIN_VENTAS = 10         # Rotación rápida: si en 10 días no vende, libera hueco y mete otro producto
 
 # ==============================================================================
@@ -1402,7 +1402,7 @@ if __name__ == "__main__":
     pedidos_nuevos, trackings_subidos = agente_4_pedidos_y_tracking_automatico()
     agente_5_atencion_clientes()
 
-    # 2. Publicación escalonada en cada ciclo (3/día: 09:00h, 15:00h, 20:00h) hasta llenar cupo Particular
+    # 2. Publicación escalonada en cada ciclo (3/día: 09:17h, 15:23h, 20:37h) hasta llenar cupo Particular
     if PAUSAR_PUBLICACIONES:
         print("⏸️ [Modo Solo Vigilancia] PAUSAR_PUBLICACIONES=True: 0€ gasto en anuncios nuevos.")
     elif len(titulos_activos) >= MAX_ANUNCIOS_ACTIVOS:
@@ -1427,7 +1427,7 @@ if __name__ == "__main__":
 
                 informe = (
                     f"🟢 EUROMOTOR HUB — ACCESORIO PUBLICADO (0,00€ INSERCIÓN)\n\n"
-                    f"🏍️ Producto: {seo['titulo']} ({STOCK_POR_ANUNCIO} ud.)\n"
+                    f"🏍️ Producto: {seo['titulo']} ({STOCK_POR_ANUNCIO} uds.)\n"
                     f"📊 Cupo Particular: {total_tras_subida}/{MAX_ANUNCIOS_ACTIVOS} activos\n"
                     f"🏭 Almacén real: {cand['almacen']} ({nombre_alm})\n"
                     f"💶 PVP: {cand['precio_venta']}€ (Rivales: {txt_comp} | Auto-oferta desde {cand['oferta_autoaceptar']}€)\n"
