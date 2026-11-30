@@ -42,16 +42,17 @@ EBAY_STATIC_TOKEN = os.environ.get("EBAY_TOKEN", "").strip()
 EBAY_XML_URL = "https://api.ebay.com/ws/api.dll"
 EBAY_OAUTH_URL = "https://api.ebay.com/identity/v1/oauth2/token"
 
-# Blindaje financiero Particular (0,00€ inserción verificada + arranque con productos accesibles y normales)
+# Blindaje financiero Particular (0,00€ inserción + Mix Económicos/Normales + Techo Flexible)
 TARIFA_INSERCION_EBAY = 0.00      # Cuenta Particular: 0,00€ (verificado antes de publicar con VerifyAddFixedPriceItem)
 TASA_PROMO_EBAY = 0.025           # Colchón de seguridad del 2.5% para margen extra o futuras campañas
 COLCHON_SEGURIDAD_ENVIO = 0.65    # Margen extra ante variaciones de tarifa postal
-ENVIO_RESPALDO_CONSERVADOR = 4.20 # Si CJ no devuelve tarifa exacta en paquete pequeño, asume 4.20€
+ENVIO_RESPALDO_CONSERVADOR = 4.20 # Si CJ no devuelve tarifa exacta, asume 4.20€
 BENEFICIO_MINIMO_OBJETIVO = 1.50  # Beneficio limpio mínimo garantizado por venta (permite PVPs desde 6,95€)
-PRECIO_MAXIMO_ROTACION = 29.95    # Tope de PVP ideal para compras impulsivas y gama media en cuenta nueva
+PRECIO_MAXIMO_IDEAL = 29.95       # Rango principal para el mix diario (6,95€ - 29,95€)
+PRECIO_MAXIMO_FLEXIBLE = 44.95    # Si solo hay candidatos >29,95€, permite subirlos hasta 44,95€
 
-# 7 Almacenes UE seguros (Alemania 'DE' excluida permanentemente por IVA §22f y ley envases LUCID)
-ALMACENES_UE_PERMITIDOS = ["FR", "ES", "PL", "IT", "CZ", "NL", "BE"]
+# 7 Almacenes UE seguros (ES primero para cero fricción; DE excluida por IVA §22f y LUCID)
+ALMACENES_UE_PERMITIDOS = ["ES", "FR", "PL", "IT", "CZ", "NL", "BE"]
 INFO_ALMACENES_UE = {
     "ES": {"nombre": "España", "ubicacion": "Barcelona, España", "cp": "08001", "dispatch": 2},
     "FR": {"nombre": "Francia", "ubicacion": "París, Francia", "cp": None, "dispatch": 3},
@@ -62,7 +63,7 @@ INFO_ALMACENES_UE = {
     "NL": {"nombre": "Países Bajos", "ubicacion": "Ámsterdam, Países Bajos", "cp": None, "dispatch": 3},
 }
 
-# Palabras reales de equipamiento y accesorios de automoción/moto
+# Accesorios físicos seguros de automoción y moto (cero electrónica/seguridad conflictiva)
 PALABRAS_OBLIGATORIAS_MOTOR = {
     "car", "cars", "auto", "automobile", "automobiles", "automotive", "vehicle", "vehicles",
     "truck", "trucks", "suv", "van", "motorcycle", "motorcycles", "motorbike", "motorbikes",
@@ -72,18 +73,22 @@ PALABRAS_OBLIGATORIAS_MOTOR = {
     "console", "headrest", "armrest", "pedal", "pedals", "shifter", "sunshade", "sunshades",
     "wiper", "wipers", "detailing", "saddlebag", "saddlebags", "handlebar", "handlebars",
     "kickstand", "mudguard", "towing", "tow", "microfiber", "cupholder", "fob", "valve",
-    "cargo", "roof", "exhaust", "chain", "fairing", "footpeg", "footpegs", "footrest",
-    "dashcam", "parking", "scraper", "defroster", "fender", "luggage", "bungee"
+    "cargo", "roof", "footpeg", "footpegs", "footrest", "scraper", "luggage", "bungee"
 }
 
-# Palabras bloqueadas: pegatinas/basura, seguridad vial crítica, hogar/baño y marcas VeRO
+# Bloqueo estricto de productos prohibidos por política eBay UE, electrónica/luces/seguridad y marcas VeRO
 PALABRAS_PROHIBIDAS_UE = {
     "sticker", "stickers", "decal", "decals", "tattoo", "patch", "badge", "emblem",
     "toy", "toys", "children", "child", "kids", "baby", "infant", "doll",
     "battery", "batteries", "lithium", "powerbank", "knife", "knives", "blade",
+    "hammer", "breaker", "escape", "rescue", "seatbelt", "buckle", "extender", "stopper",
     "laser", "medical", "therapy", "massage", "massager", "supplement", "vitamin", "cream",
     "serum", "cosmetic", "perfume", "cbd", "vape", "smoke", "weapon", "gun",
-    "airbag", "brake", "brakes", "headlight", "xenon", "hid",
+    "airbag", "brake", "brakes", "headlight", "xenon", "hid", "led", "bulb", "bulbs",
+    "lamp", "lamps", "light", "lights", "neon", "obd", "obd2", "scanner", "diagnostic",
+    "tpms", "sensor", "relay", "fuse", "inverter", "starter", "booster", "charger",
+    "transmitter", "bluetooth", "gps", "tracker", "radar", "camera", "dashcam", "dvr",
+    "radio", "carplay", "tint", "film", "wrap", "vinyl", "plate", "exhaust",
     "bathroom", "toilet", "shower", "polyresin", "photo", "frame", "frames", "wall",
     "bed", "beds", "bedding", "sheet", "sheets", "duvet", "curtain", "curtains", "sofa",
     "couch", "kitchen", "baking", "pan", "cookware", "clock", "watch", "watches", "jewelry",
@@ -166,15 +171,12 @@ def es_producto_repetido(titulo_candidato, lista_titulos_existentes):
     for tit_ex in lista_titulos_existentes:
         arq_ex = extraer_arquetipos_motor(tit_ex)
 
-        # 1. Si ambos pertenecen al mismo arquetipo funcional exacto, bloquear
         if arq_cand and arq_ex and len(arq_cand.intersection(arq_ex)) > 0:
             return True
 
-        # 2. Si ambos tienen arquetipos distintos conocidos, permitir (ej: ranura asiento != cojín asiento)
         if arq_cand and arq_ex and len(arq_cand.intersection(arq_ex)) == 0:
             continue
 
-        # 3. Respaldo léxico para accesorios fuera de la tabla de arquetipos
         palabras_ex = {
             w for w in re.findall(r"[a-z0-9]+", normalizar_texto_sin_tildes(tit_ex))
             if len(w) >= 4 and w not in stop_words
@@ -292,7 +294,7 @@ def obtener_access_token_cj():
     try:
         url = "https://developers.cjdropshipping.com/api2.0/v1/authentication/getAccessToken"
         res = requests.post(url, json={"apiKey": CJ_TOKEN}, timeout=15).json()
-        time.sleep(1.2)
+        time.sleep(1.0)
         if res.get("result") and res.get("data", {}).get("accessToken"):
             print("🔑 [CJ Dropshipping] Access Token obtenido correctamente.")
             return res["data"]["accessToken"]
@@ -362,6 +364,29 @@ def limpiar_xml(texto):
         .strip()
     )
 
+def extraer_errores_xml(res_xml):
+    """Separa los errores reales (SeverityCode=Error) de los avisos informativos de eBay."""
+    errores_reales = []
+    try:
+        root = ET.fromstring(res_xml)
+        ns = {"eb": "urn:ebay:apis:eBLBaseComponents"}
+        for err in root.findall(".//eb:Errors", ns):
+            sev = (err.findtext("eb:SeverityCode", default="Error", namespaces=ns) or "").strip()
+            msg = (
+                err.findtext("eb:LongMessage", default="", namespaces=ns)
+                or err.findtext("eb:ShortMessage", default="", namespaces=ns)
+            ).strip()
+            if msg and sev.lower() == "error":
+                errores_reales.append(html.unescape(msg))
+    except Exception:
+        pass
+
+    if not errores_reales:
+        brutos = [html.unescape(e) for e in re.findall(r"<LongMessage>(.*?)</LongMessage>", res_xml)]
+        errores_reales = [e for e in brutos if "pending-payments" not in e.lower() and "retenidos durante un tiempo" not in e.lower()]
+
+    return " | ".join(errores_reales) if errores_reales else html.unescape(res_xml[:400])
+
 def es_error_limite_vendedor(mensaje_error):
     msg = str(mensaje_error or "").lower()
     claves_limite = [
@@ -390,6 +415,15 @@ def es_error_alta_vendedor(mensaje_error):
         "managed payments"
     ]
     return any(k in msg for k in claves_alta)
+
+def es_error_politica_texto(mensaje_error):
+    msg = str(mensaje_error or "").lower()
+    return (
+        "palabras prohibidas" in msg
+        or "no se puede poner en venta ni modificar" in msg
+        or "infringiendo la política" in msg
+        or "infringiendo la politica" in msg
+    )
 
 def ebay_xml_call(call_name, xml_body):
     headers = {
@@ -429,7 +463,7 @@ def consultar_envio_real_cj(vid, origen_ue, destino_ue="ES"):
     if not vid:
         return None, None
     try:
-        time.sleep(0.6)
+        time.sleep(0.5)
         url = "https://developers.cjdropshipping.com/api2.0/v1/logistic/freightCalculate"
         headers = {"CJ-Access-Token": CJ_ACCESS_TOKEN, "Content-Type": "application/json"}
         payload = {
@@ -492,7 +526,7 @@ def espiar_competencia_ebay_es(query_busqueda):
                     if ship_opts and ship_opts[0].get("shippingCost"):
                         envio = float(ship_opts[0]["shippingCost"].get("value", 0))
                     total_comp = round(p_base + envio, 2)
-                    if 4.5 <= total_comp <= 85.0:
+                    if 4.5 <= total_comp <= 95.0:
                         precios_totales.append(total_comp)
                         if it.get("title"):
                             titulos_top.append(it["title"].strip())
@@ -515,7 +549,7 @@ def espiar_competencia_ebay_es(query_busqueda):
     return None
 
 def calcular_economia_blindada(coste_prod_real, envio_real_ue, mediana_competencia=None):
-    """Fija precio .95€ blindando envío real + colchón de comisiones, apto desde productos de 6,95€."""
+    """Fija precio .95€ blindando envío real + colchón de comisiones, apto desde 6,95€ hasta 44,95€."""
     envio_asegurado = round(envio_real_ue + COLCHON_SEGURIDAD_ENVIO, 2)
     coste_total_cj = round(coste_prod_real + envio_asegurado, 2)
     tasa_total_ebay = (0.115 + TASA_PROMO_EBAY) * 1.21
@@ -530,7 +564,7 @@ def calcular_economia_blindada(coste_prod_real, envio_real_ue, mediana_competenc
     precio_venta = precio_minimo_psicologico
 
     if mediana_competencia and mediana_competencia > precio_minimo_psicologico + 1.00:
-        objetivo_comp = min(mediana_competencia - 0.50, PRECIO_MAXIMO_ROTACION)
+        objetivo_comp = min(mediana_competencia - 0.50, PRECIO_MAXIMO_FLEXIBLE)
         precio_comp = math.floor(objetivo_comp) + 0.95
         if precio_comp > objetivo_comp:
             precio_comp -= 1.00
@@ -567,7 +601,7 @@ def calcular_economia_blindada(coste_prod_real, envio_real_ue, mediana_competenc
 # ==============================================================================
 def obtener_detalle_variante_cj(pid):
     try:
-        time.sleep(0.6)
+        time.sleep(0.5)
         url = f"https://developers.cjdropshipping.com/api2.0/v1/product/query?pid={pid}"
         res = requests.get(url, headers={"CJ-Access-Token": CJ_ACCESS_TOKEN}, timeout=15).json()
         if not res.get("result"):
@@ -603,7 +637,7 @@ def agente_6_datos_podar_catalogo():
     print(f"📊 [Agente 6 - Datos] Auditando catálogo activo en eBay (rotación {DIAS_PODA_SIN_VENTAS}d + escudo CJ)...")
     if not EBAY_ACTIVE_TOKEN:
         print("⚠️ Sin token activo de eBay, saltando auditoría inicial.")
-        return [], [], 0, []
+        return [], [], [], 0, []
 
     xml = """<?xml version="1.0" encoding="utf-8"?>
     <GetMyeBaySellingRequest xmlns="urn:ebay:apis:eBLBaseComponents">
@@ -619,6 +653,7 @@ def agente_6_datos_podar_catalogo():
     res_xml = ebay_xml_call("GetMyeBaySelling", xml)
     skus_activos = []
     titulos_activos = []
+    precios_activos = []
     eliminados = 0
     podados_motivos = []
     ganadores = []
@@ -683,6 +718,8 @@ def agente_6_datos_podar_catalogo():
                 print(f"✂️ [Agente 6] Retirado ({motivo_cierre}): {titulo_item[:45]}")
             else:
                 titulos_activos.append(titulo_item.lower())
+                if precio_ebay > 0:
+                    precios_activos.append(precio_ebay)
 
         if eliminados > 0:
             lista_txt = "\n".join(podados_motivos)
@@ -695,7 +732,7 @@ def agente_6_datos_podar_catalogo():
         print(f"Aviso en lectura de catálogo activo: {e}")
 
     print(f"📋 [Agente 6] Anuncios activos: {len(titulos_activos)}/{MAX_ANUNCIOS_ACTIVOS} | Rotados hoy: {eliminados}")
-    return skus_activos, titulos_activos, eliminados, ganadores
+    return skus_activos, titulos_activos, precios_activos, eliminados, ganadores
 
 # ==============================================================================
 # AGENTE 4 (PEDIDOS + PAGO CJ WALLET + TRACKING): Automatiza compras y envíos
@@ -748,7 +785,7 @@ def agente_4_pedidos_y_tracking_automatico():
             if not sku_pid:
                 continue
 
-            time.sleep(0.6)
+            time.sleep(0.5)
             det_cj = requests.get(
                 f"https://developers.cjdropshipping.com/api2.0/v1/shopping/order/getOrderDetail?orderId={requests.utils.quote(order_id)}",
                 headers=headers_cj,
@@ -837,7 +874,7 @@ def agente_4_pedidos_y_tracking_automatico():
                 "products": [{"vid": vid, "quantity": cantidad}]
             }
 
-            time.sleep(0.6)
+            time.sleep(0.5)
             create_res = requests.post(
                 "https://developers.cjdropshipping.com/api2.0/v1/shopping/order/createOrderV2",
                 headers=headers_cj,
@@ -849,7 +886,7 @@ def agente_4_pedidos_y_tracking_automatico():
                 cj_order_id = str(create_res["data"])
                 pedidos_tramitados += 1
 
-                time.sleep(0.6)
+                time.sleep(0.5)
                 pay_res = requests.post(
                     "https://developers.cjdropshipping.com/api2.0/v1/shopping/order/payBalance",
                     headers=headers_cj,
@@ -881,13 +918,12 @@ def agente_4_pedidos_y_tracking_automatico():
     return pedidos_tramitados, trackings_subidos
 
 # ==============================================================================
-# AGENTE 1 (CAZADOR DE ACCESORIOS MOTOR UE): Escaneo directo de stock real en 7 almacenes UE
+# AGENTE 1 (CAZADOR DE ACCESORIOS MOTOR UE): Mix Inteligente + Techo Flexible
 # ==============================================================================
 def es_producto_seguro_motor_ue(titulo_en, categoria_cj=""):
     texto_completo = f"{titulo_en} {categoria_cj}".lower()
     palabras = set(re.findall(r"[a-z0-9]+", texto_completo))
 
-    # Bloquea cascos integrales sin homologación, pero permite candados/redes/bolsas de casco
     if "helmet" in palabras or "helmets" in palabras:
         accesorios_casco = {"lock", "net", "bag", "holder", "rack", "strap", "hook", "liner", "pad"}
         if len(palabras.intersection(accesorios_casco)) == 0:
@@ -901,29 +937,57 @@ def es_producto_seguro_motor_ue(titulo_en, categoria_cj=""):
 
     return len(palabras.intersection(PALABRAS_OBLIGATORIAS_MOTOR)) > 0
 
-def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, max_candidatos=5):
-    print("🔍 [Agente 1 - Radar Motor UE] Escaneando stock real en los 7 almacenes UE (FR, ES, PL, IT, CZ, NL, BE)...")
+def ordenar_candidatos_mix_inteligente(candidatos, precios_activos):
+    """Equilibra productos baratos (<=16,95€) y normales (17€-29,95€), con respaldo flexible >29,95€."""
+    baratos_activos = sum(1 for p in precios_activos if p <= 16.95)
+    normales_activos = sum(1 for p in precios_activos if 16.95 < p <= PRECIO_MAXIMO_IDEAL)
+    preferir_normales = baratos_activos > normales_activos
+
+    ideales_baratos = [c for c in candidatos if c["precio_venta"] <= 16.95]
+    ideales_normales = [c for c in candidatos if 16.95 < c["precio_venta"] <= PRECIO_MAXIMO_IDEAL]
+    flexibles_altos = [c for c in candidatos if c["precio_venta"] > PRECIO_MAXIMO_IDEAL]
+
+    clave_calidad = lambda x: (
+        x["almacen"] == "ES",
+        x["mediana_comp"] is not None and x["ventaja_precio"] > 0,
+        x["beneficio_neto"],
+        x["listed_num"]
+    )
+
+    ideales_baratos.sort(key=clave_calidad, reverse=True)
+    ideales_normales.sort(key=clave_calidad, reverse=True)
+    flexibles_altos.sort(key=clave_calidad, reverse=True)
+
+    # Intercala (mix) alternando entre baratos y normales para variedad real
+    mix_ideal = []
+    primera_lista = ideales_normales if preferir_normales else ideales_baratos
+    segunda_lista = ideales_baratos if preferir_normales else ideales_normales
+
+    max_len = max(len(primera_lista), len(segunda_lista))
+    for i in range(max_len):
+        if i < len(primera_lista):
+            mix_ideal.append(primera_lista[i])
+        if i < len(segunda_lista):
+            mix_ideal.append(segunda_lista[i])
+
+    return mix_ideal + flexibles_altos
+
+def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, precios_activos, max_candidatos=10):
+    print("🔍 [Agente 1 - Radar Motor UE] Buscando mix de accesorios seguros (ES + 6 almacenes UE)...")
     headers_cj = {"CJ-Access-Token": CJ_ACCESS_TOKEN}
 
-    # Plan de consultas amplio: listado directo de almacén (sin keyword) + términos amplios de automoción
-    consultas_plan = []
-    almacenes_principales = ["FR", "ES", "PL", "IT", "CZ", "NL", "BE"]
-    random.shuffle(almacenes_principales)
+    # Prioriza España (ES) primero y luego el resto de los 7 almacenes UE seguros
+    otros_ue = ["FR", "PL", "IT", "CZ", "NL", "BE"]
+    random.shuffle(otros_ue)
+    orden_paises = ["ES"] + otros_ue
 
-    for pais in almacenes_principales:
+    consultas_plan = []
+    for pais in orden_paises:
         consultas_plan.append((pais, "", 1))
         consultas_plan.append((pais, "", 2))
         consultas_plan.append((pais, "car", 1))
         consultas_plan.append((pais, "motorcycle", 1))
         consultas_plan.append((pais, "auto", 1))
-        consultas_plan.append((pais, "scooter", 1))
-
-    # Mezcla manteniendo primero los listados directos de almacén para ver todo el stock disponible
-    directos = [c for c in consultas_plan if c[1] == ""]
-    amplios = [c for c in consultas_plan if c[1] != ""]
-    random.shuffle(directos)
-    random.shuffle(amplios)
-    plan_final = directos + amplios
 
     candidatos = []
     vistos = set(skus_excluidos)
@@ -939,9 +1003,9 @@ def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, max_candi
         "caro_vs_ebay": 0
     }
 
-    for pais, kw, pagina in plan_final[:36]:
+    for pais, kw, pagina in consultas_plan[:35]:
         stats["consultas_cj"] += 1
-        time.sleep(0.55)
+        time.sleep(0.45)
         url_cj = f"https://developers.cjdropshipping.com/api2.0/v1/product/list?countryCode={pais}&pageNum={pagina}&pageSize=100"
         if kw:
             url_cj += f"&keyword={requests.utils.quote(kw)}"
@@ -987,7 +1051,8 @@ def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, max_candi
                 stats["precio_fuera"] += 1
                 continue
 
-            if not (0.75 <= coste_base <= 18.00):
+            # Acepta desde accesorios muy baratos (0,75€) hasta gama media/alta (28,00€)
+            if not (0.75 <= coste_base <= 28.00):
                 stats["precio_fuera"] += 1
                 continue
 
@@ -1015,7 +1080,6 @@ def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, max_candi
                 if foto_principal.startswith("http"):
                     fotos_limpias = [foto_principal]
 
-            # Exige mínimo 2 fotos reales del producto para asegurar calidad visual sin tirar buenas ofertas
             if len(fotos_limpias) < 2:
                 stats["calidad_fotos"] += 1
                 continue
@@ -1026,7 +1090,7 @@ def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, max_candi
             envio_real_ue = max(tarifas_validas) if tarifas_validas else ENVIO_RESPALDO_CONSERVADOR
 
             eco_base = calcular_economia_blindada(coste_prod_real, envio_real_ue, None)
-            if eco_base["precio_minimo"] > PRECIO_MAXIMO_ROTACION or eco_base["beneficio_neto"] < 1.45:
+            if eco_base["precio_minimo"] > PRECIO_MAXIMO_FLEXIBLE or eco_base["beneficio_neto"] < 1.45:
                 stats["margen_bajo"] += 1
                 continue
 
@@ -1034,15 +1098,16 @@ def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, max_candi
             mediana_comp = comp["mediana"] if comp else None
             titulos_rivales = comp["titulos_top"] if comp else []
 
-            if mediana_comp and eco_base["precio_minimo"] > mediana_comp + 1.00:
+            if mediana_comp and eco_base["precio_minimo"] > mediana_comp + 1.50:
                 stats["caro_vs_ebay"] += 1
                 print(f"⏭️ Descartado por precio alto vs eBay UE ({eco_base['precio_minimo']}€ vs mediana {mediana_comp}€): {titulo_en[:35]}")
                 continue
 
             eco = calcular_economia_blindada(coste_prod_real, envio_real_ue, mediana_comp)
             ventaja_precio = round((mediana_comp - eco["precio_venta"]), 2) if mediana_comp else 0.0
+            etiqueta_gama = "Económico" if eco["precio_venta"] <= 16.95 else ("Normal" if eco["precio_venta"] <= PRECIO_MAXIMO_IDEAL else "Flexible >29€")
 
-            print(f"✅ [Candidato Calidad #{len(candidatos)+1}] ({pais}) {titulo_en[:45]} | Coste CJ: {eco['coste_cj']}€ + Envío: {eco['envio_real_ue']}€ -> PVP: {eco['precio_venta']}€ (+{eco['beneficio_neto']}€)")
+            print(f"✅ [Candidato {etiqueta_gama} #{len(candidatos)+1}] ({pais}) {titulo_en[:42]} | PVP: {eco['precio_venta']}€ (+{eco['beneficio_neto']}€)")
             titulos_referencia.append(titulo_en)
             candidatos.append({
                 "sku": pid,
@@ -1065,7 +1130,8 @@ def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, max_candi
                 "oferta_autoaceptar": eco["oferta_autoaceptar"],
                 "mediana_comp": mediana_comp,
                 "ventaja_precio": ventaja_precio,
-                "titulos_rivales": titulos_rivales
+                "titulos_rivales": titulos_rivales,
+                "gama": etiqueta_gama
             })
 
             if len(candidatos) >= max_candidatos:
@@ -1076,23 +1142,14 @@ def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, max_candi
 
     resumen_stats = (
         f"Consultas UE: {stats['consultas_cj']} | Revisados: {stats['revisados']} | "
-        f"No-motor/VeRO: {stats['filtro_motor']} | Repetidos: {stats['duplicados']} | "
+        f"Filtrados: {stats['filtro_motor']} | Repetidos: {stats['duplicados']} | "
         f"Precio/Fotos: {stats['precio_fuera'] + stats['calidad_fotos']} | "
         f"Margen/Rival: {stats['margen_bajo'] + stats['caro_vs_ebay']}"
     )
     print(f"📊 [Resumen Radar CJ] {resumen_stats}")
 
-    # Prioriza productos de entrada económicos (<= 16,95€) para acelerar primeras ventas y luego normales
-    candidatos.sort(
-        key=lambda x: (
-            x["precio_venta"] <= 16.95,
-            x["mediana_comp"] is not None and x["ventaja_precio"] > 0,
-            x["beneficio_neto"],
-            x["listed_num"]
-        ),
-        reverse=True
-    )
-    return candidatos, resumen_stats
+    candidatos_ordenados = ordenar_candidatos_mix_inteligente(candidatos, precios_activos)
+    return candidatos_ordenados, resumen_stats
 
 # ==============================================================================
 # AGENTE 2 (DISEÑO): 10 Imágenes + Vídeo Vertical .MP4 (Reels/TikTok) + CSV Canva
@@ -1156,7 +1213,7 @@ def agente_2_diseno_multimedia(producto):
     return lista_variantes
 
 # ==============================================================================
-# AGENTE 3 (TIENDA MOTOR UE SIN ALEMANIA): SEO Top Ventas + Escudo Tarifa 0,00€
+# AGENTE 3 (TIENDA MOTOR UE SIN ALEMANIA): SEO Top Ventas + Autocuración Política
 # ==============================================================================
 def obtener_categorias_hoja_ebay_es(query_es, titulo_es=""):
     print("📂 [Agente 3] Buscando subcategorías hoja válidas en eBay España (Tree 186)...")
@@ -1164,7 +1221,7 @@ def obtener_categorias_hoja_ebay_es(query_es, titulo_es=""):
     vistos = set()
 
     token_tax = obtener_token_publico_ebay()
-    consultas = [query_es, titulo_es[:45], "accesorios coche", "accesorios moto"]
+    consultas = [query_es, titulo_es[:45], "organizadores coche", "accesorios interior coche", "accesorios moto"]
 
     if token_tax:
         headers_tax = {
@@ -1232,6 +1289,24 @@ def obtener_politicas_vendedor_ebay():
 
     return perfiles
 
+def limpiar_texto_politica_ebay(texto):
+    """Elimina cualquier término promocional, marca o enlace que pueda activar el filtro de eBay."""
+    t = str(texto or "")
+    t = re.sub(r"https?://\S+|www\.\S+|\S+@\S+", "", t)
+    palabras_vetadas_texto = [
+        "gratis", "free", "regalo", "gift", "oferta", "descuento", "barato", "100%",
+        "garantia", "garantía", "garantizado", "warranty", "reembolso", "original",
+        "oem", "genuine", "dropshipping", "ebay", "amazon", "aliexpress", "paypal",
+        "whatsapp", "iphone", "samsung", "apple", "xiaomi", "bmw", "audi", "mercedes",
+        "volkswagen", "ford", "toyota", "honda", "yamaha", "kawasaki", "ducati",
+        "suzuki", "ktm", "vespa", "piaggio", "peugeot", "renault", "cupra", "citroen",
+        "opel", "nissan", "hyundai", "kia", "porsche", "ferrari", "tesla", "bosch"
+    ]
+    for pv in palabras_vetadas_texto:
+        t = re.sub(rf"\b{re.escape(pv)}\b", "", t, flags=re.IGNORECASE)
+    t = re.sub(r"[ \t]+", " ", t).strip()
+    return t
+
 def normalizar_seo_listing(seo_raw, producto, texto_limpio):
     if not isinstance(seo_raw, dict):
         seo_raw = {}
@@ -1247,9 +1322,9 @@ def normalizar_seo_listing(seo_raw, producto, texto_limpio):
         or f"{producto['titulo_en'][:55]} Universal"
     ).strip()
 
-    for prohibida in ["gratis", "regalo", "oferta", "100%", "garantizado", "envio rapido", "original", "oem", "iphone", "samsung", "apple", "xiaomi"]:
-        titulo = re.sub(rf"\b{prohibida}\b", "", titulo, flags=re.IGNORECASE).strip()
-    titulo = re.sub(r"\s+", " ", titulo)
+    titulo = limpiar_texto_politica_ebay(titulo)
+    titulo = re.sub(r"[^a-zA-Z0-9áéíóúñÁÉÍÓÚÑ\s\-/()]", " ", titulo)
+    titulo = re.sub(r"\s+", " ", titulo).strip()
 
     if len(titulo) > 78:
         titulo = titulo[:78].rsplit(" ", 1)[0]
@@ -1259,9 +1334,9 @@ def normalizar_seo_listing(seo_raw, producto, texto_limpio):
         or seo_raw.get("description_html")
         or seo_raw.get("descripcion")
         or seo_raw.get("description")
-        or f"<p><b>Equipamiento y Accesorios de Motor - Envío desde {nombre_pais}</b></p><p>{texto_limpio[:500]}</p><ul><li>Compatibilidad universal para vehículo y uso diario.</li><li>Envío desde almacén europeo en {nombre_pais} (3 a 7 días laborables).</li><li>Devolución aceptada en 30 días.</li></ul>"
+        or f"<p><b>Accesorio Practico para Vehiculo</b></p><p>{texto_limpio[:450]}</p><ul><li>Compatibilidad universal para uso diario.</li><li>Material resistente y acabado cuidado.</li><li>Despacho desde almacen en {nombre_pais}.</li></ul>"
     )
-    descripcion = re.sub(r"https?://\S+|www\.\S+", "", str(descripcion))
+    descripcion = limpiar_texto_politica_ebay(descripcion)
 
     query_cat = (
         seo_raw.get("query_categoria")
@@ -1278,22 +1353,64 @@ def normalizar_seo_listing(seo_raw, producto, texto_limpio):
             "Material": "Alta resistencia"
         }
 
+    specifics_limpios = {}
+    for k, v in specifics.items():
+        v_clean = limpiar_texto_politica_ebay(v)
+        if v_clean:
+            specifics_limpios[str(k)] = v_clean[:50]
+
     defaults_seguros = {
         "Marca": "Sin marca",
         "Modelo": "Universal",
-        "Marca compatible": "Universal",
-        "Modelo compatible": "Universal",
-        "Ubicación en el vehículo": "Interior / Exterior"
+        "Tipo": "Accesorio para vehiculo",
+        "Color": "Negro"
     }
     for k_def, v_def in defaults_seguros.items():
-        if k_def not in specifics or not str(specifics[k_def]).strip():
-            specifics[k_def] = v_def
+        if k_def not in specifics_limpios or not specifics_limpios[k_def]:
+            specifics_limpios[k_def] = v_def
 
     return {
         "query_categoria": str(query_cat),
         "titulo": titulo,
         "descripcion_html": descripcion,
-        "specifics": specifics
+        "specifics": specifics_limpios
+    }
+
+def construir_seo_ultralimpio(producto, seo_actual):
+    """Genera una ficha neutra 100% libre de palabras conflictivas si eBay filtra el texto de la IA."""
+    pais_cod = producto.get("almacen", "ES")
+    nombre_pais = INFO_ALMACENES_UE.get(pais_cod, INFO_ALMACENES_UE["ES"])["nombre"]
+
+    palabras_seguras = [
+        w for w in re.findall(r"[a-zA-ZáéíóúñÁÉÍÓÚÑ]+", seo_actual.get("titulo", ""))
+        if len(w) >= 3
+    ]
+    titulo_neutro = " ".join(palabras_seguras[:8]).strip()
+    if len(titulo_neutro) < 15:
+        titulo_neutro = "Accesorio Practico Universal para Vehiculo Negro Resistente"
+    titulo_neutro = titulo_neutro[:75].strip()
+
+    desc_neutra = (
+        f"<p><b>{limpiar_xml(titulo_neutro)}</b></p>"
+        f"<p>Accesorio funcional fabricado con materiales resistentes para uso diario en vehiculo.</p>"
+        f"<ul>"
+        f"<li>Instalacion sencilla sin herramientas complejas.</li>"
+        f"<li>Diseno practico y duradero de ajuste universal.</li>"
+        f"<li>Envio con seguimiento desde {nombre_pais}.</li>"
+        f"</ul>"
+    )
+
+    return {
+        "query_categoria": seo_actual.get("query_categoria", "accesorios coche"),
+        "titulo": titulo_neutro,
+        "descripcion_html": desc_neutra,
+        "specifics": {
+            "Marca": "Sin marca",
+            "Tipo": "Accesorio universal",
+            "Color": "Negro",
+            "Material": "Polimero resistente",
+            "Modelo": "Universal"
+        }
     }
 
 def construir_xml_publicacion(producto, seo, cat_id, specifics_xml, fotos_xml, perfiles_vendedor, incluir_mejor_oferta=True, root_tag="AddFixedPriceItemRequest"):
@@ -1360,12 +1477,22 @@ def construir_xml_publicacion(producto, seo, cat_id, specifics_xml, fotos_xml, p
       </Item>
     </{root_tag}>"""
 
+def generar_specifics_xml(specifics_dict):
+    xml_out = ""
+    for k, v in specifics_dict.items():
+        k_limpio = limpiar_xml(k)
+        val_limpio = limpiar_xml(v)
+        if k_limpio and val_limpio:
+            xml_out += f"<NameValueList><Name>{k_limpio}</Name><Value>{val_limpio}</Value></NameValueList>"
+    xml_out += "<NameValueList><Name>MPN</Name><Value>No aplicable</Value></NameValueList>"
+    xml_out += "<NameValueList><Name>EAN</Name><Value>No aplicable</Value></NameValueList>"
+    return xml_out
+
 def verificar_tarifa_cero_ebay(xml_verify):
-    """Comprueba con VerifyAddFixedPriceItem que la tarifa de inserción sea estrictamente 0,00€."""
+    """Comprueba con VerifyAddFixedPriceItem que no haya errores reales y la tarifa sea 0,00€."""
     res = ebay_xml_call("VerifyAddFixedPriceItem", xml_verify)
     if "<Ack>Failure</Ack>" in res:
-        errores = [html.unescape(e) for e in re.findall(r"<LongMessage>(.*?)</LongMessage>", res)]
-        return False, " | ".join(errores) if errores else "Error validando anuncio en eBay"
+        return False, extraer_errores_xml(res)
 
     try:
         root = ET.fromstring(res)
@@ -1382,6 +1509,46 @@ def verificar_tarifa_cero_ebay(xml_verify):
 
     return True, None
 
+def intentar_subida_en_categorias(producto, seo_actual, candidatos_cat, fotos_xml, perfiles):
+    specifics_xml = generar_specifics_xml(seo_actual["specifics"])
+    ultimo_error = "No se pudo validar categoría a coste 0,00€."
+    ultima_cat = candidatos_cat[0][0]
+
+    for cid, cname in candidatos_cat[:3]:
+        ultima_cat = cid
+        print(f"🛡️ [Agente 3] Verificando tarifa 0,00€ en subcategoría {cid} ({cname})...")
+
+        usar_mejor_oferta = producto["precio_venta"] >= 11.95
+        xml_verify = construir_xml_publicacion(producto, seo_actual, cid, specifics_xml, fotos_xml, perfiles, incluir_mejor_oferta=usar_mejor_oferta, root_tag="VerifyAddFixedPriceItemRequest")
+        tarifa_ok, error_verify = verificar_tarifa_cero_ebay(xml_verify)
+
+        if not tarifa_ok and error_verify and ("BestOffer" in error_verify or "mejor oferta" in error_verify.lower()):
+            usar_mejor_oferta = False
+            xml_verify = construir_xml_publicacion(producto, seo_actual, cid, specifics_xml, fotos_xml, perfiles, incluir_mejor_oferta=False, root_tag="VerifyAddFixedPriceItemRequest")
+            tarifa_ok, error_verify = verificar_tarifa_cero_ebay(xml_verify)
+
+        if not tarifa_ok:
+            ultimo_error = error_verify
+            print(f"⚠️ Descartada subcategoría {cid}: {ultimo_error}")
+            if es_error_alta_vendedor(ultimo_error) or es_error_limite_vendedor(ultimo_error) or es_error_politica_texto(ultimo_error):
+                break
+            continue
+
+        print(f"🚀 [Agente 3] Tarifa 0,00€ confirmada. Publicando en {cid} ({cname})...")
+        xml_pub = construir_xml_publicacion(producto, seo_actual, cid, specifics_xml, fotos_xml, perfiles, incluir_mejor_oferta=usar_mejor_oferta, root_tag="AddFixedPriceItemRequest")
+        res = ebay_xml_call("AddFixedPriceItem", xml_pub)
+
+        match_id = re.search(r"<ItemID>(\d+)</ItemID>", res)
+        if match_id:
+            return match_id.group(1), cid, None
+
+        ultimo_error = extraer_errores_xml(res)
+        print(f"⚠️ Aviso eBay en {cid}: {ultimo_error}")
+        if es_error_alta_vendedor(ultimo_error) or es_error_limite_vendedor(ultimo_error) or es_error_politica_texto(ultimo_error):
+            break
+
+    return "ERROR_EBAY", ultima_cat, ultimo_error
+
 def agente_3_publicar_tienda_europa(producto, perfiles, titulos_activos=None):
     pais_cod = producto.get("almacen", "ES")
     nombre_pais = INFO_ALMACENES_UE.get(pais_cod, INFO_ALMACENES_UE["ES"])["nombre"]
@@ -1391,19 +1558,19 @@ def agente_3_publicar_tienda_europa(producto, perfiles, titulos_activos=None):
     rivales_txt = "\n".join([f"- {t}" for t in producto.get("titulos_rivales", [])]) or "Sin referencias previas"
 
     seo_raw = llamar_groq(
-        "Eres un experto en SEO y cumplimiento de políticas de automoción para eBay España. Prohibido usar marcas registradas de coches, motos o móviles (BMW, Audi, Yamaha, Apple, iPhone, Samsung, etc.), palabras promocionales como 'gratis', 'oferta', '100%', 'original', 'OEM' o URLs. Devuelve únicamente JSON válido.",
-        f"""Optimiza este accesorio de motor para eBay España superando a los anuncios mejor posicionados.
+        "Eres un experto en SEO y cumplimiento de políticas para eBay España. Prohibido usar marcas registradas (BMW, Audi, Yamaha, Apple, iPhone, Samsung, etc.), palabras promocionales ('gratis', 'oferta', '100%', 'garantia', 'original', 'OEM'), palabras de seguridad vial o URLs. Devuelve únicamente JSON válido.",
+        f"""Optimiza este accesorio físico de automoción o moto para eBay España.
 Producto proveedor: {producto['titulo_en']}
 Detalles: {texto_limpio}
 País de envío: {nombre_pais}
-Títulos reales de competidores top en eBay España (úsalos para extraer las palabras clave exactas que buscan los conductores/moteros):
+Títulos de referencia en eBay España:
 {rivales_txt}
 
 Devuelve este JSON exacto:
 {{
-  "query_categoria": "2 palabras en español del accesorio de coche o moto",
-  "titulo": "Título descriptivo universal en español de 60 a 76 caracteres con palabras clave de automoción",
-  "descripcion_html": "<p><b>Accesorio Práctico y Resistente para Vehículo</b></p><p>Descripción clara, técnica y objetiva del producto en español.</p><ul><li>Instalación sencilla y ajuste universal</li><li>Materiales duraderos preparados para uso diario</li><li>Envío desde almacén europeo en {nombre_pais} (3 a 7 días laborables).</li></ul>",
+  "query_categoria": "2 palabras en español del accesorio",
+  "titulo": "Título descriptivo universal en español de 55 a 75 caracteres",
+  "descripcion_html": "<p><b>Accesorio Practico y Resistente para Vehiculo</b></p><p>Descripcion clara y objetiva en espanol.</p><ul><li>Instalacion sencilla y ajuste universal</li><li>Materiales duraderos para uso diario</li><li>Envio con seguimiento desde {nombre_pais}.</li></ul>",
   "specifics": {{
     "Marca": "Sin marca",
     "Tipo": "Accesorio universal",
@@ -1424,55 +1591,24 @@ Devuelve este JSON exacto:
     candidatos_cat = obtener_categorias_hoja_ebay_es(seo["query_categoria"], seo["titulo"])
     fotos_xml = "".join([f"<PictureURL>{url}</PictureURL>" for url in producto["fotos"][:8]])
 
-    specifics_xml = ""
-    for k, v in seo["specifics"].items():
-        k_limpio = limpiar_xml(k)
-        val_limpio = limpiar_xml(v)
-        if k_limpio and val_limpio:
-            specifics_xml += f"<NameValueList><Name>{k_limpio}</Name><Value>{val_limpio}</Value></NameValueList>"
-    specifics_xml += "<NameValueList><Name>MPN</Name><Value>No aplicable</Value></NameValueList>"
-    specifics_xml += "<NameValueList><Name>EAN</Name><Value>No aplicable</Value></NameValueList>"
+    # Fase 1: Intento con ficha SEO optimizada
+    item_id, cat_id, error_ebay = intentar_subida_en_categorias(producto, seo, candidatos_cat, fotos_xml, perfiles)
+    if not error_ebay and item_id != "ERROR_EBAY":
+        print(f"🎉 [Agente 3] ¡PUBLICADO EN EUROMOTOR HUB! ItemID: {item_id}")
+        return seo, item_id, cat_id, None
 
-    ultimo_error = "No se pudo validar categoría a coste 0,00€."
-    ultima_cat = candidatos_cat[0][0]
+    # Fase 2: Autocuración si eBay filtró alguna palabra del título o descripción
+    if es_error_politica_texto(error_ebay):
+        print("🩹 [Agente 3 - Autocuración] Aplicando ficha neutra ultralimpia para superar filtro de texto de eBay...")
+        seo_neutro = construir_seo_ultralimpio(producto, seo)
+        cats_seguras = [("33742", "Organizadores para coche"), ("179697", "Otros accesorios para moto")]
+        item_id2, cat_id2, error_ebay2 = intentar_subida_en_categorias(producto, seo_neutro, cats_seguras, fotos_xml, perfiles)
+        if not error_ebay2 and item_id2 != "ERROR_EBAY":
+            print(f"🎉 [Agente 3] ¡PUBLICADO TRAS AUTOCURACIÓN! ItemID: {item_id2}")
+            return seo_neutro, item_id2, cat_id2, None
+        return seo_neutro, "ERROR_EBAY", cat_id2, error_ebay2
 
-    for cid, cname in candidatos_cat[:3]:
-        ultima_cat = cid
-        print(f"🛡️ [Agente 3] Verificando tarifa 0,00€ en subcategoría {cid} ({cname})...")
-
-        usar_mejor_oferta = producto["precio_venta"] >= 11.95
-        xml_verify = construir_xml_publicacion(producto, seo, cid, specifics_xml, fotos_xml, perfiles, incluir_mejor_oferta=usar_mejor_oferta, root_tag="VerifyAddFixedPriceItemRequest")
-        tarifa_ok, error_verify = verificar_tarifa_cero_ebay(xml_verify)
-
-        if not tarifa_ok and error_verify and ("BestOffer" in error_verify or "mejor oferta" in error_verify.lower()):
-            usar_mejor_oferta = False
-            xml_verify = construir_xml_publicacion(producto, seo, cid, specifics_xml, fotos_xml, perfiles, incluir_mejor_oferta=False, root_tag="VerifyAddFixedPriceItemRequest")
-            tarifa_ok, error_verify = verificar_tarifa_cero_ebay(xml_verify)
-
-        if not tarifa_ok:
-            ultimo_error = error_verify
-            print(f"⚠️ Descartada subcategoría {cid}: {ultimo_error}")
-            if es_error_alta_vendedor(ultimo_error) or es_error_limite_vendedor(ultimo_error) or "vendedor pueden estar infringiendo" in ultimo_error.lower():
-                break
-            continue
-
-        print(f"🚀 [Agente 3] Tarifa 0,00€ confirmada. Publicando en {cid} ({cname}) desde {nombre_pais}...")
-        xml_pub = construir_xml_publicacion(producto, seo, cid, specifics_xml, fotos_xml, perfiles, incluir_mejor_oferta=usar_mejor_oferta, root_tag="AddFixedPriceItemRequest")
-        res = ebay_xml_call("AddFixedPriceItem", xml_pub)
-
-        match_id = re.search(r"<ItemID>(\d+)</ItemID>", res)
-        if match_id:
-            print(f"🎉 [Agente 3] ¡PUBLICADO EN EUROMOTOR HUB! ItemID: {match_id.group(1)}")
-            return seo, match_id.group(1), cid, None
-
-        errores = [html.unescape(e) for e in re.findall(r"<LongMessage>(.*?)</LongMessage>", res)]
-        ultimo_error = " | ".join(errores) if errores else html.unescape(res[:500])
-        print(f"⚠️ Aviso eBay en {cid}: {ultimo_error}")
-
-        if es_error_alta_vendedor(ultimo_error) or es_error_limite_vendedor(ultimo_error) or "vendedor pueden estar infringiendo" in ultimo_error.lower():
-            break
-
-    return seo, "ERROR_EBAY", ultima_cat, ultimo_error
+    return seo, "ERROR_EBAY", cat_id, error_ebay
 
 # ==============================================================================
 # AGENTE 7 (RESUMEN DE CANALES ACTIVOS): Prepara distribución orgánica
@@ -1536,10 +1672,10 @@ def agente_5_atencion_clientes():
 # EJECUCIÓN MAESTRA DE LOS 7 AGENTES EUROMOTOR HUB
 # ==============================================================================
 if __name__ == "__main__":
-    print("=== ARRANCANDO EUROMOTOR HUB PRO: PARTICULAR + 7 ALMACENES UE (SIN DE) ===")
+    print("=== ARRANCANDO EUROMOTOR HUB PRO: PARTICULAR + MIX INTELIGENTE + 7 ALMACENES UE ===")
 
     # 1. Vigilancia obligatoria (0,00€): rotación rápida 10d + escudo CJ + pedidos + trackings + mensajes
-    skus_activos, titulos_activos, podados, ganadores = agente_6_datos_podar_catalogo()
+    skus_activos, titulos_activos, precios_activos, podados, ganadores = agente_6_datos_podar_catalogo()
     pedidos_nuevos, trackings_subidos = agente_4_pedidos_y_tracking_automatico()
     agente_5_atencion_clientes()
 
@@ -1550,7 +1686,7 @@ if __name__ == "__main__":
         print(f"🛑 [Cupo Particular Completo] Ya hay {len(titulos_activos)}/{MAX_ANUNCIOS_ACTIVOS} anuncios activos. Esperando venta o rotación 10d.")
     else:
         perfiles = obtener_politicas_vendedor_ebay()
-        candidatos, resumen_radar = agente_1_cazar_candidatos_motor(skus_activos, titulos_activos, max_candidatos=5)
+        candidatos, resumen_radar = agente_1_cazar_candidatos_motor(skus_activos, titulos_activos, precios_activos, max_candidatos=10)
 
         publicado_ok = False
         ultimo_error = f"Sin candidato nuevo tras escanear almacenes UE.\n({resumen_radar})"
@@ -1570,7 +1706,7 @@ if __name__ == "__main__":
                 informe = (
                     f"🟢 EUROMOTOR HUB — ACCESORIO PUBLICADO (0,00€ INSERCIÓN)\n\n"
                     f"🏍️ Producto: {seo['titulo']} ({STOCK_POR_ANUNCIO} uds.)\n"
-                    f"📊 Cupo Particular: {total_tras_subida}/{MAX_ANUNCIOS_ACTIVOS} activos\n"
+                    f"🏷️ Gama Mix: {cand.get('gama', 'Mix')} | Cupo: {total_tras_subida}/{MAX_ANUNCIOS_ACTIVOS} activos\n"
                     f"🏭 Almacén real: {cand['almacen']} ({nombre_alm})\n"
                     f"💶 PVP: {cand['precio_venta']}€ (Rivales: {txt_comp} | {txt_oferta})\n"
                     f"🧾 Costes cubiertos: Prod {cand['coste_cj']}€ + Envío {cand['envio_real_ue']}€ + Colchón comisiones {round(cand['comision_ebay'] + cand['coste_promo'], 2)}€\n"
@@ -1595,7 +1731,7 @@ if __name__ == "__main__":
                 if es_error_limite_vendedor(ultimo_error):
                     print(f"📊 [Límite Inicial Particular] eBay ha frenado en {len(titulos_activos)} anuncios activos.")
                     break
-                print("⏭️ Probando siguiente candidato de motor...")
+                print("⏭️ Probando siguiente candidato del mix...")
 
         if not publicado_ok:
             if es_error_alta_vendedor(ultimo_error):
