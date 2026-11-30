@@ -703,7 +703,7 @@ def agente_6_datos_podar_catalogo():
                         motivo_cierre = "Producto agotado/descatalogado en CJ"
                     else:
                         ingreso_neto_est = precio_ebay - ((precio_ebay * (0.115 + TASA_PROMO_EBAY) + 0.35) * 1.21)
-                        if coste_actual_cj > ingreso_neto_est - 2.40:
+                        if coste_actual_cj > ingreso_neto_est - 2.80:
                             motivo_cierre = f"Subida de coste en CJ ({coste_actual_cj}€) rompe margen"
 
             if motivo_cierre:
