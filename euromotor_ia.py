@@ -22,7 +22,7 @@ from io import BytesIO
 # ==============================================================================
 PAUSAR_PUBLICACIONES = False      # False = Sube 1 anuncio por ciclo (3/día) hasta llenar cupo Particular
 MAX_ANUNCIOS_ACTIVOS = 25         # Techo simultáneo (con rotación 10d usa ~75 de los 150 gratis/mes)
-STOCK_POR_ANUNCIO = 3             # 3 uds. por anuncio: permite compra en pareja, mantiene SEO tras venta y cuida límites
+STOCK_POR_ANUNCIO = 1             # 1 ud. por anuncio: maximiza el límite de unidades de cuentas nuevas
 DIAS_PODA_SIN_VENTAS = 10         # Rotación rápida: si en 10 días no vende, libera hueco y mete otro producto
 
 # ==============================================================================
@@ -371,7 +371,7 @@ def limpiar_xml(texto):
     )
 
 def extraer_errores_xml(res_xml):
-    """Separa los errores reales (SeverityCode=Error) con su código eBay de los avisos informativos."""
+    """Separa los errores reales (SeverityCode=Error) con su código eBay y parámetros ocultos."""
     errores_reales = []
     try:
         root = ET.fromstring(res_xml)
@@ -383,9 +383,15 @@ def extraer_errores_xml(res_xml):
                 err.findtext("eb:LongMessage", default="", namespaces=ns)
                 or err.findtext("eb:ShortMessage", default="", namespaces=ns)
             ).strip()
+            params = []
+            for p in err.findall("eb:ErrorParameters", ns):
+                pval = (p.findtext("eb:Value", default="", namespaces=ns) or "").strip()
+                if pval:
+                    params.append(html.unescape(pval))
             if msg and sev.lower() == "error":
                 prefijo = f"[Código eBay {code}] " if code else ""
-                errores_reales.append(prefijo + html.unescape(msg))
+                sufijo = f" [{', '.join(params)}]" if params else ""
+                errores_reales.append(prefijo + html.unescape(msg) + sufijo)
     except Exception:
         pass
 
@@ -458,10 +464,14 @@ def ebay_xml_call(call_name, xml_body):
 def subir_fotos_a_ebay_eps(lista_urls):
     """Aloja las fotos directamente en los servidores de eBay (i.ebayimg.com) para eliminar enlaces externos de CJ."""
     urls_ebay = []
+    urls_respaldo = []
+    ultimo_error_eps = ""
+
     for url in lista_urls[:8]:
         url_limpia = str(url or "").strip()
         if not url_limpia.startswith("http"):
             continue
+        urls_respaldo.append(url_limpia)
         if "ebayimg.com" in url_limpia:
             urls_ebay.append(url_limpia)
             continue
@@ -477,14 +487,17 @@ def subir_fotos_a_ebay_eps(lista_urls):
             if match_full:
                 urls_ebay.append(match_full.group(1).strip())
             else:
-                urls_ebay.append(url_limpia)
-        except Exception:
-            urls_ebay.append(url_limpia)
+                ultimo_error_eps = extraer_errores_xml(res_eps)
+        except Exception as e:
+            ultimo_error_eps = str(e)
 
-    alojadas = sum(1 for u in urls_ebay if "ebayimg.com" in u)
-    if alojadas > 0:
-        print(f"🖼️ [EPS eBay] {alojadas}/{len(urls_ebay)} imágenes alojadas en servidores oficiales i.ebayimg.com.")
-    return urls_ebay
+    if urls_ebay:
+        print(f"🖼️ [EPS eBay] {len(urls_ebay)} imágenes alojadas en servidores oficiales i.ebayimg.com.")
+        return urls_ebay, True
+
+    if ultimo_error_eps:
+        print(f"⚠️ [EPS eBay] No se alojaron en i.ebayimg.com ({ultimo_error_eps}); usando URLs directas.")
+    return urls_respaldo, False
 
 def enviar_telegram(texto, botones=None):
     if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
@@ -682,7 +695,7 @@ def agente_6_datos_podar_catalogo():
     print(f"📊 [Agente 6 - Datos] Auditando catálogo activo en eBay (rotación {DIAS_PODA_SIN_VENTAS}d + escudo CJ)...")
     if not EBAY_ACTIVE_TOKEN:
         print("⚠️ Sin token activo de eBay, saltando auditoría inicial.")
-        return [], [], [], 0, []
+        return [], [], [], 0, [], {}
 
     xml = """<?xml version="1.0" encoding="utf-8"?>
     <GetMyeBaySellingRequest xmlns="urn:ebay:apis:eBLBaseComponents">
@@ -702,11 +715,24 @@ def agente_6_datos_podar_catalogo():
     eliminados = 0
     podados_motivos = []
     ganadores = []
+    cupo_real = {"qty_rem": None, "amt_rem": None}
 
     try:
         root = ET.fromstring(res_xml)
         ns = {"eb": "urn:ebay:apis:eBLBaseComponents"}
         ahora = datetime.datetime.now(datetime.timezone.utc)
+
+        qty_rem_txt = root.findtext(".//eb:Summary/eb:QuantityLimitRemaining", default="", namespaces=ns).strip()
+        amt_rem_txt = root.findtext(".//eb:Summary/eb:AmountLimitRemaining", default="", namespaces=ns).strip()
+        if qty_rem_txt.isdigit():
+            cupo_real["qty_rem"] = int(qty_rem_txt)
+        if amt_rem_txt:
+            try:
+                cupo_real["amt_rem"] = float(amt_rem_txt)
+            except ValueError:
+                pass
+        if cupo_real["qty_rem"] is not None or cupo_real["amt_rem"] is not None:
+            print(f"📏 [Cupo Real Vendedor eBay] Unidades restantes: {cupo_real['qty_rem']} | Importe restante: {cupo_real['amt_rem']}€")
 
         for item in root.findall(".//eb:Item", ns):
             item_id_el = item.find("eb:ItemID", ns)
@@ -777,7 +803,7 @@ def agente_6_datos_podar_catalogo():
         print(f"Aviso en lectura de catálogo activo: {e}")
 
     print(f"📋 [Agente 6] Anuncios activos: {len(titulos_activos)}/{MAX_ANUNCIOS_ACTIVOS} | Rotados hoy: {eliminados}")
-    return skus_activos, titulos_activos, precios_activos, eliminados, ganadores
+    return skus_activos, titulos_activos, precios_activos, eliminados, ganadores, cupo_real
 
 # ==============================================================================
 # AGENTE 4 (PEDIDOS + PAGO CJ WALLET + TRACKING): Automatiza compras y envíos
@@ -1026,7 +1052,6 @@ def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, precios_a
     print("🔍 [Agente 1 - Radar Motor UE] Buscando mix de accesorios seguros (ES a fondo + 6 almacenes UE)...")
     headers_cj = {"CJ-Access-Token": CJ_ACCESS_TOKEN}
 
-    # Escanea ES a fondo primero (envío nacional = cero fricción en cuentas particulares nuevas)
     consultas_plan = [
         ("ES", "", 1), ("ES", "", 2), ("ES", "", 3), ("ES", "", 4),
         ("ES", "car", 1), ("ES", "car", 2), ("ES", "motorcycle", 1), ("ES", "auto", 1),
@@ -1379,11 +1404,13 @@ def normalizar_seo_listing(seo_raw, producto, texto_limpio):
     titulo = limpiar_texto_politica_ebay(titulo)
     titulo = re.sub(r"[^a-zA-Z0-9áéíóúñÁÉÍÓÚÑ\s\-/()]", " ", titulo)
     titulo = re.sub(r"\s+", " ", titulo).strip()
+    titulo = re.sub(r"(?:\s+(?:y|e|o|u|de|del|para|con|sin|por|en|a|al|el|la|los|las|un|una))+$", "", titulo, flags=re.IGNORECASE).strip()
 
     if len(titulo) < 15:
         titulo = "Accesorio Practico Universal para Interior de Vehiculo Negro"
     if len(titulo) > 78:
         titulo = titulo[:78].rsplit(" ", 1)[0]
+        titulo = re.sub(r"(?:\s+(?:y|e|o|u|de|del|para|con|sin|por|en|a|al|el|la|los|las|un|una))+$", "", titulo, flags=re.IGNORECASE).strip()
 
     descripcion = (
         seo_raw.get("descripcion_html")
@@ -1640,7 +1667,7 @@ Devuelve este JSON exacto:
 
     if titulos_activos and es_producto_repetido(seo["titulo"], titulos_activos):
         print(f"🔁 [Agente 3] Título SEO bloqueado por similitud con anuncio ya activo: {seo['titulo']}")
-        return seo, "ERROR_EBAY", "0", "Producto repetido detectado tras generar título SEO."
+        return seo, "ERROR_EBAY", "0", "Producto repetido detectado tras generar título SEO.", False
 
     comp_es = espiar_competencia_ebay_es(seo["query_categoria"])
     if comp_es and comp_es.get("mediana"):
@@ -1658,15 +1685,14 @@ Devuelve este JSON exacto:
 
     candidatos_cat = obtener_categorias_hoja_ebay_es(seo["query_categoria"], seo["titulo"])
 
-    # Sube fotos a servidores oficiales de eBay (i.ebayimg.com) para evitar bloqueo de dominio externo CJ
-    fotos_eps = subir_fotos_a_ebay_eps(producto["fotos"][:8])
+    fotos_eps, eps_ok = subir_fotos_a_ebay_eps(producto["fotos"][:8])
     fotos_xml = "".join([f"<PictureURL>{url}</PictureURL>" for url in fotos_eps])
 
     # Fase 1: Intento con ficha SEO optimizada
     item_id, cat_id, error_ebay = intentar_subida_en_categorias(producto, seo, candidatos_cat, fotos_xml, perfiles)
     if not error_ebay and item_id != "ERROR_EBAY":
         print(f"🎉 [Agente 3] ¡PUBLICADO EN EUROMOTOR HUB! ItemID: {item_id}")
-        return seo, item_id, cat_id, None
+        return seo, item_id, cat_id, None, eps_ok
 
     # Fase 2: Autocuración real con Groq IA si eBay filtró alguna palabra del título o descripción
     if es_error_politica_texto(error_ebay):
@@ -1676,10 +1702,10 @@ Devuelve este JSON exacto:
         item_id2, cat_id2, error_ebay2 = intentar_subida_en_categorias(producto, seo_reescrito, cats_seguras, fotos_xml, perfiles)
         if not error_ebay2 and item_id2 != "ERROR_EBAY":
             print(f"🎉 [Agente 3] ¡PUBLICADO TRAS REESCRITURA IA! ItemID: {item_id2}")
-            return seo_reescrito, item_id2, cat_id2, None
-        return seo_reescrito, "ERROR_EBAY", cat_id2, error_ebay2
+            return seo_reescrito, item_id2, cat_id2, None, eps_ok
+        return seo_reescrito, "ERROR_EBAY", cat_id2, error_ebay2, eps_ok
 
-    return seo, "ERROR_EBAY", cat_id, error_ebay
+    return seo, "ERROR_EBAY", cat_id, error_ebay, eps_ok
 
 # ==============================================================================
 # AGENTE 7 (RESUMEN DE CANALES ACTIVOS): Prepara distribución orgánica
@@ -1743,16 +1769,23 @@ def agente_5_atencion_clientes():
 # EJECUCIÓN MAESTRA DE LOS 7 AGENTES EUROMOTOR HUB
 # ==============================================================================
 if __name__ == "__main__":
-    print("=== ARRANCANDO EUROMOTOR HUB PRO: EPS EBAY + PRIORIDAD ES + IA ANTI-BLOQUEO ===")
+    print("=== ARRANCANDO EUROMOTOR HUB PRO: CUPO REAL EBAY + EPS + IA ANTI-BLOQUEO ===")
 
     # 1. Vigilancia obligatoria (0,00€): rotación rápida 10d + escudo CJ + pedidos + trackings + mensajes
-    skus_activos, titulos_activos, precios_activos, podados, ganadores = agente_6_datos_podar_catalogo()
+    skus_activos, titulos_activos, precios_activos, podados, ganadores, cupo_real = agente_6_datos_podar_catalogo()
     pedidos_nuevos, trackings_subidos = agente_4_pedidos_y_tracking_automatico()
     agente_5_atencion_clientes()
 
     # 2. Publicación escalonada en cada ciclo (3/día: 09:17h, 15:23h, 20:37h) hasta llenar cupo Particular
     if PAUSAR_PUBLICACIONES:
         print("⏸️ [Modo Solo Vigilancia] PAUSAR_PUBLICACIONES=True: 0€ gasto en anuncios nuevos.")
+    elif cupo_real.get("qty_rem") == 0:
+        print(f"📊 [Cupo Real Agotado] eBay marca QuantityLimitRemaining=0 en cuenta nueva ({len(titulos_activos)} activos).")
+        enviar_telegram(
+            f"📊 LÍMITE DE VENDEDOR NUEVO ALCANZADO ({len(titulos_activos)} anuncios activos)\n\n"
+            f"Aunque hoy tengas los 150 anuncios sin tarifa de inserción, eBay ha fijado tu límite mensual de cuenta nueva en 0 unidades restantes hasta que completes tus primeras ventas.\n"
+            f"El bot sigue vigilando ventas, trackings y rotando los que lleven {DIAS_PODA_SIN_VENTAS} días sin vender."
+        )
     elif len(titulos_activos) >= MAX_ANUNCIOS_ACTIVOS:
         print(f"🛑 [Cupo Particular Completo] Ya hay {len(titulos_activos)}/{MAX_ANUNCIOS_ACTIVOS} anuncios activos. Esperando venta o rotación 10d.")
     else:
@@ -1765,7 +1798,7 @@ if __name__ == "__main__":
         fallos_politica_seguidos = 0
 
         for cand in candidatos:
-            seo, item_id, cat_id, error_ebay = agente_3_publicar_tienda_europa(cand, perfiles, titulos_activos)
+            seo, item_id, cat_id, error_ebay, eps_ok = agente_3_publicar_tienda_europa(cand, perfiles, titulos_activos)
             if not error_ebay and item_id != "ERROR_EBAY":
                 agente_2_diseno_multimedia(cand)
                 canales = agente_7_resumen_canales(cand, seo, item_id)
@@ -1778,7 +1811,7 @@ if __name__ == "__main__":
 
                 informe = (
                     f"🟢 EUROMOTOR HUB — ACCESORIO PUBLICADO (0,00€ INSERCIÓN)\n\n"
-                    f"🏍️ Producto: {seo['titulo']} ({STOCK_POR_ANUNCIO} uds.)\n"
+                    f"🏍️ Producto: {seo['titulo']} ({STOCK_POR_ANUNCIO} ud.)\n"
                     f"🏷️ Gama Mix: {cand.get('gama', 'Mix')} | Cupo: {total_tras_subida}/{MAX_ANUNCIOS_ACTIVOS} activos\n"
                     f"🏭 Almacén real: {cand['almacen']} ({nombre_alm})\n"
                     f"💶 PVP: {cand['precio_venta']}€ (Rivales: {txt_comp} | {txt_oferta})\n"
@@ -1798,7 +1831,8 @@ if __name__ == "__main__":
                 break
             else:
                 ultimo_error = error_ebay
-                detalle_fallo_diag = f"Producto intentado: {seo.get('titulo', cand['titulo_en'])[:45]} | Almacén: {cand['almacen']}"
+                txt_eps = "EPS eBay OK" if eps_ok else "Fotos URL CJ"
+                detalle_fallo_diag = f"Producto: {seo.get('titulo', cand['titulo_en'])[:42]} | Almacén: {cand['almacen']} | {txt_eps}"
                 if es_error_alta_vendedor(ultimo_error):
                     print("🛑 [Alta Vendedor Incompleta] eBay exige completar IBAN/DNI/SMS en ebay.es antes de usar la API.")
                     break
@@ -1808,7 +1842,7 @@ if __name__ == "__main__":
                 if es_error_politica_texto(ultimo_error):
                     fallos_politica_seguidos += 1
                     if fallos_politica_seguidos >= 3:
-                        print("🛑 [Filtro de Cuenta Nueva eBay] 3 productos seguidos frenados por Error 240; deteniendo intentos para revisar estado de cuenta.")
+                        print("🛑 [Filtro de Cuenta Nueva eBay] 3 productos seguidos frenados por Error 240; deteniendo intentos.")
                         break
                 print("⏭️ Probando siguiente candidato válido del mix...")
 
@@ -1826,10 +1860,11 @@ if __name__ == "__main__":
                     f"El bot sigue activo vigilando pedidos, trackings y rotando los anuncios que lleven {DIAS_PODA_SIN_VENTAS} días sin vender hasta que te amplíen el cupo."
                 )
             else:
-                extra_diag = f"\n🔎 {detalle_fallo_diag}" if detalle_fallo_diag else ""
+                info_cupo = f" | Cupo eBay: {cupo_real['qty_rem']} uds." if cupo_real.get("qty_rem") is not None else ""
+                extra_diag = f"\n🔎 {detalle_fallo_diag}{info_cupo}" if detalle_fallo_diag else ""
                 enviar_telegram(
                     f"⚠️ AVISO DE EUROMOTOR HUB AL PUBLICAR:\n{ultimo_error}{extra_diag}\n\n"
-                    f"💡 Si llevas 4 anuncios activos en cuenta nueva, revisa 'Mi eBay > Mensajes' por si eBay ha activado una revisión temporal de vendedor."
+                    f"👉 Prueba en ebay.es > Vender desde el navegador si te deja crear 1 borrador manual para confirmar si eBay tiene frenada la cuenta nueva."
                 )
 
     print("=== CICLO EUROMOTOR HUB COMPLETADO ===")
