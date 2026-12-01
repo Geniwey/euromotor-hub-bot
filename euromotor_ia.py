@@ -52,7 +52,7 @@ MARGEN_PROPORCIONAL_COSTE = 0.22  # 22% mínimo sobre coste total CJ+envío para
 PRECIO_MAXIMO_IDEAL = 29.95       # Rango principal para el mix diario (6,95€ - 29,95€)
 PRECIO_MAXIMO_FLEXIBLE = 44.95    # Si solo hay candidatos >29,95€, permite subirlos hasta 44,95€
 
-# 7 Almacenes UE seguros (ES primero para cero fricción; DE excluida por IVA §22f y LUCID)
+# 7 Almacenes UE seguros (ES priorizado a fondo para evitar bloqueos transfronterizos; DE excluida)
 ALMACENES_UE_PERMITIDOS = ["ES", "FR", "PL", "IT", "CZ", "NL", "BE"]
 INFO_ALMACENES_UE = {
     "ES": {"nombre": "España", "ubicacion": "Barcelona, España", "cp": "08001", "dispatch": 2},
@@ -371,19 +371,21 @@ def limpiar_xml(texto):
     )
 
 def extraer_errores_xml(res_xml):
-    """Separa los errores reales (SeverityCode=Error) de los avisos informativos de eBay."""
+    """Separa los errores reales (SeverityCode=Error) con su código eBay de los avisos informativos."""
     errores_reales = []
     try:
         root = ET.fromstring(res_xml)
         ns = {"eb": "urn:ebay:apis:eBLBaseComponents"}
         for err in root.findall(".//eb:Errors", ns):
             sev = (err.findtext("eb:SeverityCode", default="Error", namespaces=ns) or "").strip()
+            code = (err.findtext("eb:ErrorCode", default="", namespaces=ns) or "").strip()
             msg = (
                 err.findtext("eb:LongMessage", default="", namespaces=ns)
                 or err.findtext("eb:ShortMessage", default="", namespaces=ns)
             ).strip()
             if msg and sev.lower() == "error":
-                errores_reales.append(html.unescape(msg))
+                prefijo = f"[Código eBay {code}] " if code else ""
+                errores_reales.append(prefijo + html.unescape(msg))
     except Exception:
         pass
 
@@ -429,6 +431,7 @@ def es_error_politica_texto(mensaje_error):
         or "no se puede poner en venta ni modificar" in msg
         or "infringiendo la política" in msg
         or "infringiendo la politica" in msg
+        or "código ebay 240" in msg
     )
 
 def ebay_xml_call(call_name, xml_body):
@@ -451,6 +454,37 @@ def ebay_xml_call(call_name, xml_body):
     resp = requests.post(EBAY_XML_URL, headers=headers, data=xml_body.encode("utf-8"), timeout=30)
     resp.encoding = "utf-8"
     return resp.text
+
+def subir_fotos_a_ebay_eps(lista_urls):
+    """Aloja las fotos directamente en los servidores de eBay (i.ebayimg.com) para eliminar enlaces externos de CJ."""
+    urls_ebay = []
+    for url in lista_urls[:8]:
+        url_limpia = str(url or "").strip()
+        if not url_limpia.startswith("http"):
+            continue
+        if "ebayimg.com" in url_limpia:
+            urls_ebay.append(url_limpia)
+            continue
+
+        xml_eps = f"""<?xml version="1.0" encoding="utf-8"?>
+        <UploadSiteHostedPicturesRequest xmlns="urn:ebay:apis:eBLBaseComponents">
+          <ExternalPictureURL>{html.escape(url_limpia)}</ExternalPictureURL>
+          <PictureSet>Supersize</PictureSet>
+        </UploadSiteHostedPicturesRequest>"""
+        try:
+            res_eps = ebay_xml_call("UploadSiteHostedPictures", xml_eps)
+            match_full = re.search(r"<FullURL>(https?://[^<]+)</FullURL>", res_eps)
+            if match_full:
+                urls_ebay.append(match_full.group(1).strip())
+            else:
+                urls_ebay.append(url_limpia)
+        except Exception:
+            urls_ebay.append(url_limpia)
+
+    alojadas = sum(1 for u in urls_ebay if "ebayimg.com" in u)
+    if alojadas > 0:
+        print(f"🖼️ [EPS eBay] {alojadas}/{len(urls_ebay)} imágenes alojadas en servidores oficiales i.ebayimg.com.")
+    return urls_ebay
 
 def enviar_telegram(texto, botones=None):
     if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
@@ -578,7 +612,6 @@ def calcular_economia_blindada(coste_prod_real, envio_real_ue, mediana_competenc
         if precio_comp > precio_minimo_psicologico:
             precio_venta = round(precio_comp, 2)
     elif mediana_competencia is None:
-        # Sin rivales directos detectados en UE: aplica +2€ (baratos) o +3€ (medianos/altos) sobre el suelo
         extra_sin_rival = 2.00 if precio_minimo_psicologico < 18.00 else 3.00
         if precio_minimo_psicologico + extra_sin_rival <= PRECIO_MAXIMO_FLEXIBLE:
             precio_venta = round(precio_minimo_psicologico + extra_sin_rival, 2)
@@ -930,7 +963,7 @@ def agente_4_pedidos_y_tracking_automatico():
     return pedidos_tramitados, trackings_subidos
 
 # ==============================================================================
-# AGENTE 1 (CAZADOR DE ACCESORIOS MOTOR UE): Mix Inteligente + Techo Flexible
+# AGENTE 1 (CAZADOR DE ACCESORIOS MOTOR UE): Mix Inteligente + Prioridad ES
 # ==============================================================================
 def es_producto_seguro_motor_ue(titulo_en, categoria_cj=""):
     texto_completo = normalizar_texto_sin_tildes(f"{titulo_en} {categoria_cj}")
@@ -950,14 +983,10 @@ def es_producto_seguro_motor_ue(titulo_en, categoria_cj=""):
     return len(palabras.intersection(PALABRAS_OBLIGATORIAS_MOTOR)) > 0
 
 def ordenar_candidatos_mix_inteligente(candidatos, precios_activos):
-    """Equilibra productos baratos (<=16,95€) y normales (17€-29,95€), con respaldo flexible >29,95€."""
+    """Prioriza almacén ES (nacional) y equilibra baratos (<=16,95€) y normales (17€-29,95€)."""
     baratos_activos = sum(1 for p in precios_activos if p <= 16.95)
     normales_activos = sum(1 for p in precios_activos if 16.95 < p <= PRECIO_MAXIMO_IDEAL)
     preferir_normales = baratos_activos > normales_activos
-
-    ideales_baratos = [c for c in candidatos if c["precio_venta"] <= 16.95]
-    ideales_normales = [c for c in candidatos if 16.95 < c["precio_venta"] <= PRECIO_MAXIMO_IDEAL]
-    flexibles_altos = [c for c in candidatos if c["precio_venta"] > PRECIO_MAXIMO_IDEAL]
 
     clave_calidad = lambda x: (
         x["almacen"] == "ES",
@@ -966,38 +995,50 @@ def ordenar_candidatos_mix_inteligente(candidatos, precios_activos):
         x["listed_num"]
     )
 
-    ideales_baratos.sort(key=clave_calidad, reverse=True)
-    ideales_normales.sort(key=clave_calidad, reverse=True)
-    flexibles_altos.sort(key=clave_calidad, reverse=True)
+    es_cands = [c for c in candidatos if c["almacen"] == "ES"]
+    ue_cands = [c for c in candidatos if c["almacen"] != "ES"]
 
-    mix_ideal = []
-    primera_lista = ideales_normales if preferir_normales else ideales_baratos
-    segunda_lista = ideales_baratos if preferir_normales else ideales_normales
+    def mezclar_bloque(lista_bloque):
+        ideales_baratos = [c for c in lista_bloque if c["precio_venta"] <= 16.95]
+        ideales_normales = [c for c in lista_bloque if 16.95 < c["precio_venta"] <= PRECIO_MAXIMO_IDEAL]
+        flexibles_altos = [c for c in lista_bloque if c["precio_venta"] > PRECIO_MAXIMO_IDEAL]
 
-    max_len = max(len(primera_lista), len(segunda_lista))
-    for i in range(max_len):
-        if i < len(primera_lista):
-            mix_ideal.append(primera_lista[i])
-        if i < len(segunda_lista):
-            mix_ideal.append(segunda_lista[i])
+        ideales_baratos.sort(key=clave_calidad, reverse=True)
+        ideales_normales.sort(key=clave_calidad, reverse=True)
+        flexibles_altos.sort(key=clave_calidad, reverse=True)
 
-    return mix_ideal + flexibles_altos
+        mix_ideal = []
+        primera_lista = ideales_normales if preferir_normales else ideales_baratos
+        segunda_lista = ideales_baratos if preferir_normales else ideales_normales
+
+        max_len = max(len(primera_lista), len(segunda_lista))
+        for i in range(max_len):
+            if i < len(primera_lista):
+                mix_ideal.append(primera_lista[i])
+            if i < len(segunda_lista):
+                mix_ideal.append(segunda_lista[i])
+
+        return mix_ideal + flexibles_altos
+
+    return mezclar_bloque(es_cands) + mezclar_bloque(ue_cands)
 
 def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, precios_activos, max_candidatos=10):
-    print("🔍 [Agente 1 - Radar Motor UE] Buscando mix de accesorios seguros (ES + 6 almacenes UE)...")
+    print("🔍 [Agente 1 - Radar Motor UE] Buscando mix de accesorios seguros (ES a fondo + 6 almacenes UE)...")
     headers_cj = {"CJ-Access-Token": CJ_ACCESS_TOKEN}
+
+    # Escanea ES a fondo primero (envío nacional = cero fricción en cuentas particulares nuevas)
+    consultas_plan = [
+        ("ES", "", 1), ("ES", "", 2), ("ES", "", 3), ("ES", "", 4),
+        ("ES", "car", 1), ("ES", "car", 2), ("ES", "motorcycle", 1), ("ES", "auto", 1),
+        ("ES", "seat", 1), ("ES", "trunk", 1), ("ES", "cover", 1), ("ES", "holder", 1),
+    ]
 
     otros_ue = ["FR", "PL", "IT", "CZ", "NL", "BE"]
     random.shuffle(otros_ue)
-    orden_paises = ["ES"] + otros_ue
-
-    consultas_plan = []
-    for pais in orden_paises:
+    for pais in otros_ue:
         consultas_plan.append((pais, "", 1))
-        consultas_plan.append((pais, "", 2))
         consultas_plan.append((pais, "car", 1))
         consultas_plan.append((pais, "motorcycle", 1))
-        consultas_plan.append((pais, "auto", 1))
 
     candidatos = []
     vistos = set(skus_excluidos)
@@ -1013,7 +1054,7 @@ def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, precios_a
         "caro_vs_ebay": 0
     }
 
-    for pais, kw, pagina in consultas_plan[:35]:
+    for pais, kw, pagina in consultas_plan[:30]:
         stats["consultas_cj"] += 1
         time.sleep(0.45)
         url_cj = f"https://developers.cjdropshipping.com/api2.0/v1/product/list?countryCode={pais}&pageNum={pagina}&pageSize=100"
@@ -1222,7 +1263,7 @@ def agente_2_diseno_multimedia(producto):
     return lista_variantes
 
 # ==============================================================================
-# AGENTE 3 (TIENDA MOTOR UE SIN ALEMANIA): SEO + IA Anti-Bloqueos de Políticas
+# AGENTE 3 (TIENDA MOTOR UE SIN ALEMANIA): Fotos EPS eBay + IA Anti-Bloqueos
 # ==============================================================================
 def obtener_categorias_hoja_ebay_es(query_es, titulo_es=""):
     print("📂 [Agente 3] Buscando subcategorías hoja válidas en eBay España (Tree 186)...")
@@ -1327,9 +1368,6 @@ def normalizar_seo_listing(seo_raw, producto, texto_limpio):
     if not isinstance(seo_raw, dict):
         seo_raw = {}
 
-    pais_cod = producto.get("almacen", "ES")
-    nombre_pais = INFO_ALMACENES_UE.get(pais_cod, INFO_ALMACENES_UE["ES"])["nombre"]
-
     titulo = (
         seo_raw.get("titulo")
         or seo_raw.get("title")
@@ -1352,7 +1390,7 @@ def normalizar_seo_listing(seo_raw, producto, texto_limpio):
         or seo_raw.get("description_html")
         or seo_raw.get("descripcion")
         or seo_raw.get("description")
-        or f"<p><b>Accesorio Practico para Vehiculo</b></p><p>{texto_limpio[:400]}</p><ul><li>Compatibilidad universal para uso diario.</li><li>Material resistente y acabado cuidado.</li><li>Envio con seguimiento desde {nombre_pais}.</li></ul>"
+        or f"<p><b>Accesorio Practico para Vehiculo</b></p><p>{texto_limpio[:400]}</p><ul><li>Compatibilidad universal para uso diario.</li><li>Material resistente y acabado cuidado.</li><li>Envio rapido con numero de seguimiento.</li></ul>"
     )
     descripcion = limpiar_texto_politica_ebay(descripcion)
 
@@ -1396,9 +1434,6 @@ def normalizar_seo_listing(seo_raw, producto, texto_limpio):
 
 def sanitizar_seo_con_ia(producto, seo_actual, error_ebay):
     """Pide a Groq IA que detecte qué palabra disparó la política de eBay y reescriba toda la ficha de forma 100% neutra."""
-    pais_cod = producto.get("almacen", "ES")
-    nombre_pais = INFO_ALMACENES_UE.get(pais_cod, INFO_ALMACENES_UE["ES"])["nombre"]
-
     res_ia = llamar_groq(
         "Eres un especialista en cumplimiento normativo de eBay España (eBay ES). Tu único trabajo es reescribir anuncios rechazados por el filtro automático de políticas de eBay para que pasen a la primera sin perder su sentido real.",
         f"""eBay España ha bloqueado este borrador con el siguiente aviso:
@@ -1409,7 +1444,7 @@ Descripción rechazada: {seo_actual.get('descripcion_html')}
 Producto real del proveedor: {producto.get('titulo_en')}
 
 REGLAS ESTRICTAS PARA REESCRIBIRLO:
-1. ELIMINA Y SUSTITUYE cualquier palabra técnica, eléctrica, magnética, médica, infantil, de seguridad vial, de herramientas cortantes, de iluminación, marcas, modelos de vehículos o adjetivos promocionales ('100%', 'garantía', 'original', 'oferta', 'gratis', 'homologado', 'militar', 'emergencia', 'imán', 'batería', 'litio', 'LED', 'láser').
+1. ELIMINA Y SUSTITUYE cualquier palabra técnica, eléctrica, magnética, médica, infantil, de seguridad vial, de herramientas cortantes, de iluminación, marcas, modelos de vehículos, menciones a almacenes extranjeros o adjetivos promocionales ('100%', 'garantía', 'original', 'oferta', 'gratis', 'homologado', 'militar', 'emergencia', 'imán', 'batería', 'litio', 'LED', 'láser').
 2. Usa únicamente sustantivos descriptivos neutros y cotidianos en español (ej. 'Soporte organizador', 'Funda protectora', 'Bolsa de almacenamiento', 'Accesorio interior universal') indicando material, color y uso práctico.
 3. Título de 45 a 68 caracteres, claro y natural.
 4. Descripción HTML breve, objetiva y sin símbolos raros.
@@ -1418,7 +1453,7 @@ Devuelve ÚNICAMENTE este JSON:
 {{
   "query_categoria": "2 palabras neutras en español",
   "titulo": "Nuevo título neutro y limpio",
-  "descripcion_html": "<p><b>Titulo neutro</b></p><p>Descripcion objetiva y segura.</p><ul><li>Uso practico y ajuste universal.</li><li>Fabricado con materiales resistentes.</li><li>Envio con seguimiento desde {nombre_pais}.</li></ul>",
+  "descripcion_html": "<p><b>Titulo neutro</b></p><p>Descripcion objetiva y segura.</p><ul><li>Uso practico y ajuste universal.</li><li>Fabricado con materiales resistentes.</li><li>Envio rapido con seguimiento.</li></ul>",
   "specifics": {{
     "Marca": "Sin marca",
     "Tipo": "Accesorio universal",
@@ -1582,7 +1617,6 @@ def agente_3_publicar_tienda_europa(producto, perfiles, titulos_activos=None):
         f"""Optimiza este accesorio físico de automoción o moto para eBay España usando lenguaje descriptivo y seguro.
 Producto proveedor: {producto['titulo_en']}
 Detalles: {texto_limpio}
-País de envío: {nombre_pais}
 Títulos de referencia en eBay España:
 {rivales_txt}
 
@@ -1590,7 +1624,7 @@ Devuelve este JSON exacto:
 {{
   "query_categoria": "2 palabras en español del accesorio",
   "titulo": "Título descriptivo universal en español de 50 a 72 caracteres",
-  "descripcion_html": "<p><b>Accesorio Practico y Resistente para Vehiculo</b></p><p>Descripcion clara y objetiva en espanol.</p><ul><li>Instalacion sencilla y ajuste universal</li><li>Materiales duraderos para uso diario</li><li>Envio con seguimiento desde {nombre_pais}.</li></ul>",
+  "descripcion_html": "<p><b>Accesorio Practico y Resistente para Vehiculo</b></p><p>Descripcion clara y objetiva en espanol.</p><ul><li>Instalacion sencilla y ajuste universal</li><li>Materiales duraderos para uso diario</li><li>Envio rapido con numero de seguimiento.</li></ul>",
   "specifics": {{
     "Marca": "Sin marca",
     "Tipo": "Accesorio universal",
@@ -1608,7 +1642,6 @@ Devuelve este JSON exacto:
         print(f"🔁 [Agente 3] Título SEO bloqueado por similitud con anuncio ya activo: {seo['titulo']}")
         return seo, "ERROR_EBAY", "0", "Producto repetido detectado tras generar título SEO."
 
-    # Radar de precios en español en eBay UE para afinar el PVP con competencia real de España
     comp_es = espiar_competencia_ebay_es(seo["query_categoria"])
     if comp_es and comp_es.get("mediana"):
         eco_es = calcular_economia_blindada(producto["coste_cj"], producto["envio_real_ue"], comp_es["mediana"])
@@ -1624,7 +1657,10 @@ Devuelve este JSON exacto:
             producto["ventaja_precio"] = round(comp_es["mediana"] - eco_es["precio_venta"], 2)
 
     candidatos_cat = obtener_categorias_hoja_ebay_es(seo["query_categoria"], seo["titulo"])
-    fotos_xml = "".join([f"<PictureURL>{url}</PictureURL>" for url in producto["fotos"][:8]])
+
+    # Sube fotos a servidores oficiales de eBay (i.ebayimg.com) para evitar bloqueo de dominio externo CJ
+    fotos_eps = subir_fotos_a_ebay_eps(producto["fotos"][:8])
+    fotos_xml = "".join([f"<PictureURL>{url}</PictureURL>" for url in fotos_eps])
 
     # Fase 1: Intento con ficha SEO optimizada
     item_id, cat_id, error_ebay = intentar_subida_en_categorias(producto, seo, candidatos_cat, fotos_xml, perfiles)
@@ -1707,7 +1743,7 @@ def agente_5_atencion_clientes():
 # EJECUCIÓN MAESTRA DE LOS 7 AGENTES EUROMOTOR HUB
 # ==============================================================================
 if __name__ == "__main__":
-    print("=== ARRANCANDO EUROMOTOR HUB PRO: PARTICULAR + MIX INTELIGENTE + IA ANTI-BLOQUEO ===")
+    print("=== ARRANCANDO EUROMOTOR HUB PRO: EPS EBAY + PRIORIDAD ES + IA ANTI-BLOQUEO ===")
 
     # 1. Vigilancia obligatoria (0,00€): rotación rápida 10d + escudo CJ + pedidos + trackings + mensajes
     skus_activos, titulos_activos, precios_activos, podados, ganadores = agente_6_datos_podar_catalogo()
@@ -1725,6 +1761,8 @@ if __name__ == "__main__":
 
         publicado_ok = False
         ultimo_error = f"Sin candidato nuevo tras escanear almacenes UE.\n({resumen_radar})"
+        detalle_fallo_diag = ""
+        fallos_politica_seguidos = 0
 
         for cand in candidatos:
             seo, item_id, cat_id, error_ebay = agente_3_publicar_tienda_europa(cand, perfiles, titulos_activos)
@@ -1760,12 +1798,18 @@ if __name__ == "__main__":
                 break
             else:
                 ultimo_error = error_ebay
+                detalle_fallo_diag = f"Producto intentado: {seo.get('titulo', cand['titulo_en'])[:45]} | Almacén: {cand['almacen']}"
                 if es_error_alta_vendedor(ultimo_error):
                     print("🛑 [Alta Vendedor Incompleta] eBay exige completar IBAN/DNI/SMS en ebay.es antes de usar la API.")
                     break
                 if es_error_limite_vendedor(ultimo_error):
                     print(f"📊 [Límite Inicial Particular] eBay ha frenado en {len(titulos_activos)} anuncios activos.")
                     break
+                if es_error_politica_texto(ultimo_error):
+                    fallos_politica_seguidos += 1
+                    if fallos_politica_seguidos >= 3:
+                        print("🛑 [Filtro de Cuenta Nueva eBay] 3 productos seguidos frenados por Error 240; deteniendo intentos para revisar estado de cuenta.")
+                        break
                 print("⏭️ Probando siguiente candidato válido del mix...")
 
         if not publicado_ok:
@@ -1782,9 +1826,10 @@ if __name__ == "__main__":
                     f"El bot sigue activo vigilando pedidos, trackings y rotando los anuncios que lleven {DIAS_PODA_SIN_VENTAS} días sin vender hasta que te amplíen el cupo."
                 )
             else:
+                extra_diag = f"\n🔎 {detalle_fallo_diag}" if detalle_fallo_diag else ""
                 enviar_telegram(
-                    f"⚠️ AVISO DE EUROMOTOR HUB AL PUBLICAR:\n{ultimo_error}\n\n"
-                    f"El bot lo volverá a intentar automáticamente en el próximo ciclo."
+                    f"⚠️ AVISO DE EUROMOTOR HUB AL PUBLICAR:\n{ultimo_error}{extra_diag}\n\n"
+                    f"💡 Si llevas 4 anuncios activos en cuenta nueva, revisa 'Mi eBay > Mensajes' por si eBay ha activado una revisión temporal de vendedor."
                 )
 
     print("=== CICLO EUROMOTOR HUB COMPLETADO ===")
