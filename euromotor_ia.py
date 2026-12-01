@@ -52,9 +52,9 @@ MARGEN_PROPORCIONAL_COSTE = 0.22  # 22% mínimo sobre coste total CJ+envío para
 PRECIO_MAXIMO_IDEAL = 29.95       # Rango principal para el mix diario (6,95€ - 29,95€)
 PRECIO_MAXIMO_FLEXIBLE = 44.95    # Si solo hay candidatos >29,95€, permite subirlos hasta 44,95€
 
-# 7 Almacenes UE seguros (DE excluida)
-ALMACENES_UE_FUERA_ES = ["FR", "PL", "IT", "CZ", "NL", "BE"]
-ALMACENES_UE_PERMITIDOS = ["FR", "PL", "IT", "CZ", "NL", "BE", "ES"]
+# Almacenes UE seguros (PL es el hub europeo principal de CJ; DE excluida por LUCID)
+ALMACENES_UE_FUERA_ES = ["PL", "FR", "IT", "CZ", "NL", "BE"]
+ALMACENES_UE_PERMITIDOS = ["PL", "FR", "IT", "CZ", "NL", "BE", "ES"]
 INFO_ALMACENES_UE = {
     "ES": {"nombre": "España", "ubicacion": "Barcelona, España", "cp": "08001", "dispatch": 2},
     "FR": {"nombre": "Francia", "ubicacion": "París, Francia", "cp": None, "dispatch": 3},
@@ -533,7 +533,7 @@ def consultar_envio_real_cj(vid, origen_ue, destino_ue="ES"):
     if not vid:
         return None, None
     try:
-        time.sleep(0.45)
+        time.sleep(0.4)
         url = "https://developers.cjdropshipping.com/api2.0/v1/logistic/freightCalculate"
         headers = {"CJ-Access-Token": CJ_ACCESS_TOKEN, "Content-Type": "application/json"}
         payload = {
@@ -676,7 +676,7 @@ def calcular_economia_blindada(coste_prod_real, envio_real_ue, mediana_competenc
 # ==============================================================================
 def obtener_detalle_variante_cj(pid):
     try:
-        time.sleep(0.45)
+        time.sleep(0.4)
         url = f"https://developers.cjdropshipping.com/api2.0/v1/product/query?pid={pid}"
         res = requests.get(url, headers={"CJ-Access-Token": CJ_ACCESS_TOKEN}, timeout=15).json()
         if not res.get("result"):
@@ -708,11 +708,37 @@ def obtener_detalle_variante_cj(pid):
         print(f"⚠️ Aviso consultando detalle CJ ({pid}): {e}")
         return None, None, 0.0
 
+def inspeccionar_configuracion_anuncios_activos(item_ids):
+    """Consulta GetItem en los anuncios ya publicados para extraer exactamente el país y política que funcionan."""
+    paises_verificados = []
+    ship_profiles_verificados = []
+    for iid in item_ids[:4]:
+        xml = f"""<?xml version="1.0" encoding="utf-8"?>
+        <GetItemRequest xmlns="urn:ebay:apis:eBLBaseComponents">
+          <ItemID>{iid}</ItemID>
+        </GetItemRequest>"""
+        res_xml = ebay_xml_call("GetItem", xml)
+        try:
+            root = ET.fromstring(res_xml)
+            ns = {"eb": "urn:ebay:apis:eBLBaseComponents"}
+            c_txt = root.findtext(".//eb:Item/eb:Country", default="", namespaces=ns).strip().upper()
+            loc_txt = root.findtext(".//eb:Item/eb:Location", default="", namespaces=ns).strip()
+            sp_txt = root.findtext(".//eb:Item/eb:SellerProfiles/eb:SellerShippingProfile/eb:ShippingProfileID", default="", namespaces=ns).strip()
+            if c_txt:
+                if c_txt not in paises_verificados:
+                    paises_verificados.append(c_txt)
+                if sp_txt and sp_txt not in ship_profiles_verificados:
+                    ship_profiles_verificados.append(sp_txt)
+                print(f"✅ [Anuncio Activo Auditado] ItemID={iid} | País={c_txt} ({loc_txt}) | PolíticaEnvío={sp_txt or 'directa'}")
+        except Exception:
+            continue
+    return paises_verificados, ship_profiles_verificados
+
 def agente_6_datos_podar_catalogo():
     print(f"📊 [Agente 6 - Datos] Auditando catálogo activo en eBay (rotación {DIAS_PODA_SIN_VENTAS}d + escudo CJ)...")
     if not EBAY_ACTIVE_TOKEN:
         print("⚠️ Sin token activo de eBay, saltando auditoría inicial.")
-        return [], [], [], 0, [], {}, []
+        return [], [], [], 0, [], {}, [], []
 
     xml = """<?xml version="1.0" encoding="utf-8"?>
     <GetMyeBaySellingRequest xmlns="urn:ebay:apis:eBLBaseComponents">
@@ -729,7 +755,7 @@ def agente_6_datos_podar_catalogo():
     skus_activos = []
     titulos_activos = []
     precios_activos = []
-    paises_probados = []
+    ids_activos = []
     eliminados = 0
     podados_motivos = []
     ganadores = []
@@ -757,10 +783,6 @@ def agente_6_datos_podar_catalogo():
             if item_id_el is None or not item_id_el.text:
                 continue
             item_id = item_id_el.text.strip()
-
-            pais_item = item.findtext("eb:Country", default="", namespaces=ns).strip().upper()
-            if pais_item in INFO_ALMACENES_UE and pais_item not in paises_probados:
-                paises_probados.append(pais_item)
 
             titulo_el = item.find("eb:Title", ns)
             titulo_item = titulo_el.text.strip() if (titulo_el is not None and titulo_el.text) else item_id
@@ -810,6 +832,7 @@ def agente_6_datos_podar_catalogo():
                 podados_motivos.append(f"• {titulo_item[:38]} → {motivo_cierre}")
                 print(f"✂️ [Agente 6] Retirado ({motivo_cierre}): {titulo_item[:45]}")
             else:
+                ids_activos.append(item_id)
                 titulos_activos.append(titulo_item.lower())
                 if precio_ebay > 0:
                     precios_activos.append(precio_ebay)
@@ -824,10 +847,9 @@ def agente_6_datos_podar_catalogo():
     except Exception as e:
         print(f"Aviso en lectura de catálogo activo: {e}")
 
-    if paises_probados:
-        print(f"🌍 [Almacenes ya verificados en tus anuncios activos] {', '.join(paises_probados)}")
+    paises_probados, ship_profiles_probados = inspeccionar_configuracion_anuncios_activos(ids_activos)
     print(f"📋 [Agente 6] Anuncios activos: {len(titulos_activos)}/{MAX_ANUNCIOS_ACTIVOS} | Rotados hoy: {eliminados}")
-    return skus_activos, titulos_activos, precios_activos, eliminados, ganadores, cupo_real, paises_probados
+    return skus_activos, titulos_activos, precios_activos, eliminados, ganadores, cupo_real, paises_probados, ship_profiles_probados
 
 # ==============================================================================
 # AGENTE 4 (PEDIDOS + PAGO CJ WALLET + TRACKING): Automatiza compras y envíos
@@ -875,7 +897,7 @@ def agente_4_pedidos_y_tracking_automatico():
             item_id = tx.findtext("eb:Item/eb:ItemID", default="", namespaces=ns).strip()
             tx_id = tx.findtext("eb:TransactionID", default="", namespaces=ns).strip()
             cantidad = int(tx.findtext("eb:QuantityPurchased", default="1", namespaces=ns) or 1)
-            origen_almacen = tx.findtext("eb:Item/eb:Country", default="FR", namespaces=ns).strip() or "FR"
+            origen_almacen = tx.findtext("eb:Item/eb:Country", default="PL", namespaces=ns).strip() or "PL"
 
             if not sku_pid:
                 continue
@@ -1013,7 +1035,7 @@ def agente_4_pedidos_y_tracking_automatico():
     return pedidos_tramitados, trackings_subidos
 
 # ==============================================================================
-# AGENTE 1 (CAZADOR DE ACCESORIOS MOTOR UE): Radar Profundo Almacenes UE
+# AGENTE 1 (CAZADOR DE ACCESORIOS MOTOR UE): CJ API V2 + V1 ALMACENES UE
 # ==============================================================================
 def es_producto_seguro_motor_ue(titulo_en, categoria_cj=""):
     texto_completo = normalizar_texto_sin_tildes(f"{titulo_en} {categoria_cj}")
@@ -1033,7 +1055,7 @@ def es_producto_seguro_motor_ue(titulo_en, categoria_cj=""):
     return len(palabras.intersection(PALABRAS_OBLIGATORIAS_MOTOR)) > 0
 
 def extraer_urls_fotos_cj(det_data, prod):
-    """Extrae todas las fotos válidas desde productImageSet o productImage (lista, JSON o string separado por comas)."""
+    """Extrae todas las fotos válidas desde productImageSet o productImage."""
     brutas = []
     img_set = det_data.get("productImageSet")
     if isinstance(img_set, list):
@@ -1050,7 +1072,7 @@ def extraer_urls_fotos_cj(det_data, prod):
         if not brutas:
             brutas.extend([p.strip() for p in txt.split(",") if p.strip()])
 
-    for campo in ("productImage", "bigImg"):
+    for campo in ("productImage", "bigImage", "bigImg"):
         val = str(det_data.get(campo) or prod.get(campo) or "").strip()
         if val.startswith("http") and val not in brutas:
             brutas.append(val)
@@ -1063,6 +1085,57 @@ def extraer_urls_fotos_cj(det_data, prod):
         if u.startswith("https://") and u not in limpias:
             limpias.append(u)
     return limpias[:12]
+
+def consultar_catalogo_cj_ue(pais, kw, pagina):
+    """Consulta CJ Product List V2 (oficial activo) con respaldo automático en V1."""
+    headers_cj = {"CJ-Access-Token": CJ_ACCESS_TOKEN}
+    productos_normalizados = []
+
+    # 1. Endpoint oficial V2 (donde viven realmente los inventarios de PL, FR, IT, CZ, NL, BE)
+    url_v2 = f"https://developers.cjdropshipping.com/api2.0/v1/product/listV2?countryCode={pais}&page={pagina}&size=100&isWarehouse=true"
+    if kw:
+        url_v2 += f"&keyWord={requests.utils.quote(kw)}"
+
+    try:
+        res_v2 = requests.get(url_v2, headers=headers_cj, timeout=15).json()
+        if not res_v2.get("result"):
+            msg_cj = str(res_v2.get("message", ""))
+            if "disabled" in msg_cj.lower():
+                raise Exception("CJ tiene la API deshabilitada: entra en CJ > Authorization > API y pulsa Unfreeze/Reactivate.")
+        else:
+            data_v2 = res_v2.get("data") or {}
+            bloques = data_v2.get("content") or []
+            if isinstance(bloques, list):
+                for b in bloques:
+                    plist = (b or {}).get("productList") or []
+                    for it in plist:
+                        productos_normalizados.append({
+                            "pid": it.get("id") or it.get("pid"),
+                            "productNameEn": it.get("nameEn") or it.get("productNameEn") or "",
+                            "categoryName": it.get("threeCategoryName") or it.get("twoCategoryName") or "",
+                            "sellPrice": it.get("sellPrice") or it.get("nowPrice") or "0",
+                            "productImage": it.get("bigImage") or it.get("productImage") or "",
+                            "listedNum": it.get("listedNum") or 0
+                        })
+            if isinstance(data_v2.get("list"), list):
+                productos_normalizados.extend(data_v2["list"])
+    except Exception as e:
+        if "disabled" in str(e).lower():
+            raise
+
+    # 2. Respaldo V1 si V2 vino vacío para esa consulta
+    if not productos_normalizados:
+        url_v1 = f"https://developers.cjdropshipping.com/api2.0/v1/product/list?countryCode={pais}&pageNum={pagina}&pageSize=100"
+        if kw:
+            url_v1 += f"&keyword={requests.utils.quote(kw)}"
+        try:
+            res_v1 = requests.get(url_v1, headers=headers_cj, timeout=15).json()
+            if res_v1.get("result"):
+                productos_normalizados.extend((res_v1.get("data") or {}).get("list") or [])
+        except Exception:
+            pass
+
+    return productos_normalizados
 
 def ordenar_candidatos_mix_inteligente(candidatos, precios_activos, paises_prioritarios=None):
     """Prioriza los almacenes europeos compatibles/probados y equilibra gama económica vs normal."""
@@ -1104,36 +1177,37 @@ def agente_1_cazar_candidatos_motor(
     skus_excluidos,
     titulos_excluidos,
     precios_activos,
-    perfiles=None,
     paises_probados=None,
     almacenes_excluidos=None,
     max_candidatos=12
 ):
     excluidos = set(almacenes_excluidos or [])
+
+    # Si tus anuncios activos en eBay son de fuera de ES (ej. PL/FR/IT), excluye ES directamente para no chocar con la política de envío
+    if paises_probados and "ES" not in paises_probados:
+        excluidos.add("ES")
+
     paises_activos = [p for p in ALMACENES_UE_PERMITIDOS if p not in excluidos]
 
-    # Ordena países: primero los ya probados en tus anuncios activos, luego FR/PL/IT/CZ/NL/BE, y ES al final si no está probado
     orden_paises = []
     for p in (paises_probados or []):
         if p in paises_activos and p not in orden_paises:
             orden_paises.append(p)
-    otros_ue = [p for p in ALMACENES_UE_FUERA_ES if p in paises_activos and p not in orden_paises]
-    random.shuffle(otros_ue)
-    orden_paises.extend(otros_ue)
+    for p in ALMACENES_UE_FUERA_ES:
+        if p in paises_activos and p not in orden_paises:
+            orden_paises.append(p)
     if "ES" in paises_activos and "ES" not in orden_paises:
         orden_paises.append("ES")
 
-    print(f"🔍 [Agente 1 - Radar Motor UE] Escaneando almacenes en orden: {', '.join(orden_paises)}...")
-    headers_cj = {"CJ-Access-Token": CJ_ACCESS_TOKEN}
+    print(f"🔍 [Agente 1 - Radar Motor UE V2] Escaneando almacenes en orden: {', '.join(orden_paises)}...")
 
-    # Plan profundo: recorre páginas 1-4 de inventario general (kw="") de cada almacén UE + búsquedas específicas
+    # Consultas directas por palabra clave de automoción/moto + inventario general en cada almacén UE
     consultas_plan = []
-    for pagina in (1, 2, 3, 4):
-        for pais in orden_paises:
-            consultas_plan.append((pais, "", pagina))
-    for kw in ("car", "auto", "motorcycle", "seat", "cover", "holder", "mat", "bag"):
+    for kw in ("car", "auto", "motorcycle", "seat", "trunk", "cover", "holder", "mat", "bag", ""):
         for pais in orden_paises:
             consultas_plan.append((pais, kw, 1))
+    for pais in orden_paises:
+        consultas_plan.append((pais, "", 2))
 
     candidatos = []
     vistos = set(skus_excluidos)
@@ -1152,28 +1226,12 @@ def agente_1_cazar_candidatos_motor(
     for pais, kw, pagina in consultas_plan:
         if len(candidatos) >= max_candidatos:
             break
-        # Máximo 3 candidatos por país para asegurar variedad real entre almacenes UE
         if sum(1 for c in candidatos if c["almacen"] == pais) >= 3:
             continue
 
         stats["consultas_cj"] += 1
         time.sleep(0.4)
-        url_cj = f"https://developers.cjdropshipping.com/api2.0/v1/product/list?countryCode={pais}&pageNum={pagina}&pageSize=100"
-        if kw:
-            url_cj += f"&keyword={requests.utils.quote(kw)}"
-
-        try:
-            res_cj = requests.get(url_cj, headers=headers_cj, timeout=15).json()
-        except Exception:
-            continue
-
-        if not res_cj.get("result"):
-            msg_cj = str(res_cj.get("message", ""))
-            if "disabled" in msg_cj.lower():
-                raise Exception("CJ tiene la API deshabilitada: entra en CJ > Authorization > API y pulsa Unfreeze/Reactivate.")
-            continue
-
-        productos_lista = (res_cj.get("data") or {}).get("list") or []
+        productos_lista = consultar_catalogo_cj_ue(pais, kw, pagina)
         if productos_lista:
             etiqueta_kw = f"kw='{kw}'" if kw else "inventario directo"
             print(f"📦 CJ Almacén {pais} ({etiqueta_kw}, p.{pagina}): {len(productos_lista)} productos.")
@@ -1292,8 +1350,8 @@ def agente_1_cazar_candidatos_motor(
 # ==============================================================================
 def agente_2_diseno_multimedia(producto):
     print("🎨 [Agente 2 - Diseño] Creando 10 anuncios Motor + Vídeo Vertical MP4 + Lote CSV para Canva...")
-    pais_cod = producto.get("almacen", "FR")
-    nombre_pais = INFO_ALMACENES_UE.get(pais_cod, INFO_ALMACENES_UE["FR"])["nombre"]
+    pais_cod = producto.get("almacen", "PL")
+    nombre_pais = INFO_ALMACENES_UE.get(pais_cod, INFO_ALMACENES_UE["PL"])["nombre"]
 
     disenos = llamar_groq(
         "Eres un director creativo de accesorios de automoción y moto en Europa.",
@@ -1399,7 +1457,7 @@ def obtener_categorias_hoja_ebay_es(query_es, titulo_es=""):
     print(f"✅ [Agente 3] Subcategorías hoja listas en eBay ES: {resumen}")
     return categorias_validas
 
-def obtener_politicas_vendedor_ebay():
+def obtener_politicas_vendedor_ebay(ship_profiles_probados=None):
     xml = """<?xml version="1.0" encoding="utf-8"?>
     <GetUserPreferencesRequest xmlns="urn:ebay:apis:eBLBaseComponents">
       <ShowSellerProfilePreferences>true</ShowSellerProfilePreferences>
@@ -1448,6 +1506,9 @@ def obtener_politicas_vendedor_ebay():
             elif ptype.text == "PAYMENT" and not perfiles["payment"]:
                 perfiles["payment"] = pid_txt
 
+        if ship_profiles_probados:
+            perfiles["shipping_ue"] = ship_profiles_probados[0]
+            perfiles["shipping"] = ship_profiles_probados[0]
         if not perfiles["shipping_ue"]:
             perfiles["shipping_ue"] = perfiles["shipping"]
         if not perfiles["shipping_es"]:
@@ -1595,9 +1656,9 @@ Devuelve ÚNICAMENTE este JSON:
 
 def construir_xml_publicacion(producto, seo, cat_id, specifics_xml, fotos_xml, perfiles_vendedor, incluir_mejor_oferta=True, root_tag="AddFixedPriceItemRequest", shipping_override_id=None):
     titulo_xml = limpiar_xml(seo["titulo"])
-    pais_cod = producto.get("almacen", "FR")
+    pais_cod = producto.get("almacen", "PL")
     if pais_cod not in INFO_ALMACENES_UE:
-        pais_cod = "FR"
+        pais_cod = "PL"
     info_alm = INFO_ALMACENES_UE[pais_cod]
 
     bloque_cp = f"<PostalCode>{info_alm['cp']}</PostalCode>" if info_alm.get("cp") else ""
@@ -1758,8 +1819,8 @@ def intentar_subida_en_categorias(producto, seo_actual, candidatos_cat, fotos_xm
     return "ERROR_EBAY", ultima_cat, ultimo_error
 
 def agente_3_publicar_tienda_europa(producto, perfiles, titulos_activos=None):
-    pais_cod = producto.get("almacen", "FR")
-    nombre_pais = INFO_ALMACENES_UE.get(pais_cod, INFO_ALMACENES_UE["FR"])["nombre"]
+    pais_cod = producto.get("almacen", "PL")
+    nombre_pais = INFO_ALMACENES_UE.get(pais_cod, INFO_ALMACENES_UE["PL"])["nombre"]
     print(f"🛒 [Agente 3 - EuroMotor Hub ({nombre_pais})] Preparando ficha SEO de motor...")
 
     texto_limpio = BeautifulSoup(producto["descripcion_en"], "html.parser").get_text(" ", strip=True)[:800]
@@ -1837,8 +1898,8 @@ Devuelve este JSON exacto:
 # AGENTE 7 (RESUMEN DE CANALES ACTIVOS): Prepara distribución orgánica
 # ==============================================================================
 def agente_7_resumen_canales(producto, seo, item_id):
-    pais_cod = producto.get("almacen", "FR")
-    nombre_pais = INFO_ALMACENES_UE.get(pais_cod, INFO_ALMACENES_UE["FR"])["nombre"]
+    pais_cod = producto.get("almacen", "PL")
+    nombre_pais = INFO_ALMACENES_UE.get(pais_cod, INFO_ALMACENES_UE["PL"])["nombre"]
     canales_activos = [
         f"eBay ES + UE (Salida {nombre_pais})",
         "Mejor Oferta Automática" if producto["precio_venta"] >= 11.95 else "Precio Directo Rápido",
@@ -1870,7 +1931,7 @@ def agente_5_atencion_clientes():
                 pregunta = msg.find(".//eb:Body", ns).text
 
                 borrador = llamar_groq(
-                    "Eres soporte de EuroMotor Hub en eBay España. Sé amable, claro y directo. Enviamos desde nuestros almacenes de la Unión Europea (España, Francia, Polonia, Italia, República Checa, Bélgica o Países Bajos) con seguimiento en 3-7 días laborables y 30 días de devolución.",
+                    "Eres soporte de EuroMotor Hub en eBay España. Sé amable, claro y directo. Enviamos desde nuestros almacenes de la Unión Europea (Polonia, Francia, Italia, República Checa, Bélgica, Países Bajos o España) con seguimiento en 3-7 días laborables y 30 días de devolución.",
                     f"El comprador '{sender}' pregunta: '{pregunta}'. Redacta la respuesta lista para enviar:",
                     json_mode=False
                 )
@@ -1894,7 +1955,7 @@ def agente_5_atencion_clientes():
 # ==============================================================================
 # EJECUCIÓN MAESTRA DE LOS 7 AGENTES EUROMOTOR HUB
 # ==============================================================================
-def ejecutar_intentos_publicacion(candidatos, perfiles, titulos_activos, precios_activos, podados, pedidos_nuevos, trackings_subidos, ganadores, almacenes_bloqueados_politica):
+def ejecutar_intentos_publicacion(candidatos, perfiles, titulos_activos, podados, pedidos_nuevos, trackings_subidos, ganadores, almacenes_bloqueados_politica):
     """Intenta publicar candidatos; si un almacén choca con la política de envío, lo veta al instante."""
     ultimo_error = ""
     detalle_fallo_diag = ""
@@ -1910,7 +1971,7 @@ def ejecutar_intentos_publicacion(candidatos, perfiles, titulos_activos, precios
             agente_2_diseno_multimedia(cand)
             canales = agente_7_resumen_canales(cand, seo, item_id)
 
-            nombre_alm = INFO_ALMACENES_UE.get(cand["almacen"], INFO_ALMACENES_UE["FR"])["nombre"]
+            nombre_alm = INFO_ALMACENES_UE.get(cand["almacen"], INFO_ALMACENES_UE["PL"])["nombre"]
             texto_ganadores = ", ".join(ganadores[:3]) if ganadores else "Calentando primeras ventas"
             txt_comp = f"{cand['mediana_comp']}€ (-{cand['ventaja_precio']}€ vs rivales UE)" if cand.get("mediana_comp") else "Sin rivales directos UE (+extra margen)"
             txt_oferta = f"Auto-oferta desde {cand['oferta_autoaceptar']}€" if cand["precio_venta"] >= 11.95 else "Precio directo"
@@ -1963,10 +2024,10 @@ def ejecutar_intentos_publicacion(candidatos, perfiles, titulos_activos, precios
     return False, ultimo_error, detalle_fallo_diag, detener_todo
 
 if __name__ == "__main__":
-    print("=== ARRANCANDO EUROMOTOR HUB PRO: RADAR UE + AUTO-REPARACIÓN PRE-VUELO ===")
+    print("=== ARRANCANDO EUROMOTOR HUB PRO: INSPECCIÓN REAL + CJ API V2 UE ===")
 
     # 1. Vigilancia obligatoria (0,00€): rotación rápida 10d + escudo CJ + pedidos + trackings + mensajes
-    skus_activos, titulos_activos, precios_activos, podados, ganadores, cupo_real, paises_probados = agente_6_datos_podar_catalogo()
+    skus_activos, titulos_activos, precios_activos, podados, ganadores, cupo_real, paises_probados, ship_profiles_probados = agente_6_datos_podar_catalogo()
     pedidos_nuevos, trackings_subidos = agente_4_pedidos_y_tracking_automatico()
     agente_5_atencion_clientes()
 
@@ -1983,25 +2044,23 @@ if __name__ == "__main__":
     elif len(titulos_activos) >= MAX_ANUNCIOS_ACTIVOS:
         print(f"🛑 [Cupo Particular Completo] Ya hay {len(titulos_activos)}/{MAX_ANUNCIOS_ACTIVOS} anuncios activos. Esperando venta o rotación 10d.")
     else:
-        perfiles = obtener_politicas_vendedor_ebay()
+        perfiles = obtener_politicas_vendedor_ebay(ship_profiles_probados)
         almacenes_bloqueados_politica = set()
 
-        # Ronda 1: Radar UE priorizando los almacenes ya probados en tus anuncios activos y FR/PL/IT/CZ/NL/BE
         candidatos_r1, resumen_radar = agente_1_cazar_candidatos_motor(
             skus_activos,
             titulos_activos,
             precios_activos,
-            perfiles=perfiles,
             paises_probados=paises_probados,
             almacenes_excluidos=almacenes_bloqueados_politica,
             max_candidatos=12
         )
 
         publicado_ok, ultimo_error, detalle_fallo_diag, detener_todo = ejecutar_intentos_publicacion(
-            candidatos_r1, perfiles, titulos_activos, precios_activos, podados, pedidos_nuevos, trackings_subidos, ganadores, almacenes_bloqueados_politica
+            candidatos_r1, perfiles, titulos_activos, podados, pedidos_nuevos, trackings_subidos, ganadores, almacenes_bloqueados_politica
         )
 
-        # Ronda 2 (Auto-Rescate): Si algún almacén (ej. ES) fue vetado por política y aún no se ha publicado, escanea a fondo el resto de UE
+        # Ronda 2 (Auto-Rescate): Si algún almacén (ej. ES) fue vetado por política y aún no se ha publicado, relanza excluyéndolo
         if not publicado_ok and not detener_todo and almacenes_bloqueados_politica:
             print(f"🔁 [Ronda 2 Auto-Rescate UE] Relanzando radar excluyendo {sorted(almacenes_bloqueados_politica)}...")
             skus_vistos_r2 = list(set(skus_activos + [c["sku"] for c in candidatos_r1]))
@@ -2009,7 +2068,6 @@ if __name__ == "__main__":
                 skus_vistos_r2,
                 titulos_activos,
                 precios_activos,
-                perfiles=perfiles,
                 paises_probados=paises_probados,
                 almacenes_excluidos=almacenes_bloqueados_politica,
                 max_candidatos=12
@@ -2017,7 +2075,7 @@ if __name__ == "__main__":
             resumen_radar = resumen_radar_2
             if candidatos_r2:
                 publicado_ok, err2, diag2, _ = ejecutar_intentos_publicacion(
-                    candidatos_r2, perfiles, titulos_activos, precios_activos, podados, pedidos_nuevos, trackings_subidos, ganadores, almacenes_bloqueados_politica
+                    candidatos_r2, perfiles, titulos_activos, podados, pedidos_nuevos, trackings_subidos, ganadores, almacenes_bloqueados_politica
                 )
                 if err2:
                     ultimo_error = err2
