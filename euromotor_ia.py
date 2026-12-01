@@ -50,7 +50,7 @@ ENVIO_RESPALDO_CONSERVADOR = 4.20 # Si CJ no devuelve tarifa exacta, asume 4.20�
 BENEFICIO_MINIMO_OBJETIVO = 1.60  # Suelo mínimo en productos baratos (en medianos/altos sube al 22% del coste)
 MARGEN_PROPORCIONAL_COSTE = 0.22  # 22% mínimo sobre coste total CJ+envío para productos medianos/altos
 PRECIO_MAXIMO_IDEAL = 29.95       # Rango principal para el mix diario (6,95€ - 29,95€)
-PRECIO_MAXIMO_FLEXIBLE = 44.95    # Si solo hay candidatos >29,95€, permite subirlos hasta 44,95€
+PRECIO_MAXIMO_FLEXIBLE = 46.95    # Permite subir accesorios premium hasta 46,95€ manteniendo margen
 
 # Almacenes UE seguros (PL es el hub europeo principal de CJ; DE excluida por LUCID)
 ALMACENES_UE_FUERA_ES = ["PL", "FR", "IT", "CZ", "NL", "BE"]
@@ -65,40 +65,52 @@ INFO_ALMACENES_UE = {
     "NL": {"nombre": "Países Bajos", "ubicacion": "Ámsterdam, Países Bajos", "cp": None, "dispatch": 3},
 }
 
-# Accesorios físicos seguros de automoción y moto (cero electrónica/seguridad conflictiva)
+# Nivel 1: Accesorios físicos de automoción, moto, scooter y cuidado del vehículo
 PALABRAS_OBLIGATORIAS_MOTOR = {
     "car", "cars", "auto", "automobile", "automobiles", "automotive", "vehicle", "vehicles",
-    "truck", "trucks", "suv", "van", "motorcycle", "motorcycles", "motorbike", "motorbikes",
-    "moto", "scooter", "scooters", "biker", "riding", "dashboard", "windshield", "windscreen",
-    "trunk", "seat", "seats", "backseat", "steering", "tire", "tires", "tyre", "tyres",
-    "wheel", "wheels", "visor", "bumper", "fender", "rearview", "mirror", "blindspot",
-    "console", "headrest", "armrest", "pedal", "pedals", "shifter", "sunshade", "sunshades",
-    "wiper", "wipers", "detailing", "saddlebag", "saddlebags", "handlebar", "handlebars",
-    "kickstand", "mudguard", "towing", "tow", "microfiber", "cupholder", "fob", "valve",
-    "cargo", "roof", "footpeg", "footpegs", "footrest", "scraper", "luggage", "bungee",
-    "organizer", "cushion", "mat", "mats", "cover", "covers", "net", "hook", "hooks"
+    "truck", "trucks", "suv", "van", "rv", "camper", "trailer", "jeep",
+    "motorcycle", "motorcycles", "motorbike", "motorbikes", "moto", "scooter", "scooters",
+    "biker", "riding", "motocross", "atv", "utv", "ebike",
+    "dashboard", "windshield", "windscreen", "sunvisor", "visor", "sunshade", "sunshades",
+    "trunk", "boot", "seat", "seats", "backseat", "headrest", "armrest", "console",
+    "steering", "gear", "shift", "shifter", "knob", "handbrake", "pedal", "pedals", "footrest",
+    "tire", "tires", "tyre", "tyres", "wheel", "wheels", "rim", "hubcap", "valve",
+    "bumper", "fender", "mudguard", "mudflap", "spoiler", "grille", "rearview", "mirror", "blindspot",
+    "wiper", "wipers", "detailing", "microfiber", "chamois", "squeegee", "wax", "polish", "scratch",
+    "saddlebag", "saddlebags", "handlebar", "handlebars", "kickstand", "fairing", "lever", "grips",
+    "towing", "tow", "hitch", "cupholder", "fob", "keychain", "keyring",
+    "cargo", "roof", "footpeg", "footpegs", "scraper", "luggage", "bungee", "ratchet",
+    "scuff", "sill", "weatherstrip", "trim", "molding", "ashtray", "gap", "crevice",
+    "gloves", "balaclava", "goggles", "kneepads", "inflator", "gauge", "dent", "puller"
 }
 
-# Bloqueo estricto bilingüe (EN + ES) de productos sensibles, magnéticos, electrónicos, seguridad y VeRO
+# Nivel 2 (Auto-Expansión si Nivel 1 tiene pocos candidatos): Herramientas manuales, viaje y mantenimiento
+PALABRAS_EXPANSION_MOVILIDAD = PALABRAS_OBLIGATORIAS_MOTOR.union({
+    "organizer", "storage", "cushion", "pillow", "lumbar", "protector", "cover", "covers",
+    "mat", "mats", "net", "hook", "hooks", "holder", "mount", "bracket", "rack",
+    "strap", "straps", "clamp", "wrench", "spanner", "screwdriver", "pliers", "funnel",
+    "brush", "sponge", "towel", "cloth", "duster", "wash", "cleaning", "repair", "kit",
+    "lock", "padlock", "chain", "bag", "pouch", "backpack", "case", "box", "tray", "bin",
+    "umbrella", "raincoat", "poncho", "sleeve", "arm", "neck", "warmer", "mask", "bandana"
+})
+
+# Bloqueo estricto bilingüe (EN + ES) de productos peligrosos, electrónicos conflictivos, seguridad y VeRO
 PALABRAS_PROHIBIDAS_UE = {
-    "sticker", "stickers", "decal", "decals", "tattoo", "patch", "badge", "emblem",
-    "toy", "toys", "children", "child", "kids", "baby", "infant", "doll",
+    "tattoo", "patch", "badge", "emblem", "logo",
+    "toy", "toys", "children", "child", "kids", "baby", "infant", "doll", "rc",
     "battery", "batteries", "lithium", "powerbank", "knife", "knives", "blade",
     "hammer", "breaker", "escape", "rescue", "seatbelt", "buckle", "extender", "stopper",
     "laser", "medical", "therapy", "massage", "massager", "supplement", "vitamin", "cream",
     "serum", "cosmetic", "perfume", "cbd", "vape", "smoke", "weapon", "gun",
     "magnet", "magnetic", "magnets", "neodymium", "magsafe",
-    "airbag", "brake", "brakes", "headlight", "xenon", "hid", "led", "bulb", "bulbs",
-    "lamp", "lamps", "light", "lights", "neon", "obd", "obd2", "scanner", "diagnostic",
-    "tpms", "sensor", "relay", "fuse", "inverter", "starter", "booster", "charger",
-    "transmitter", "bluetooth", "gps", "tracker", "radar", "camera", "dashcam", "dvr",
-    "radio", "carplay", "tint", "film", "wrap", "vinyl", "exhaust",
-    "bathroom", "toilet", "shower", "polyresin", "photo", "wall",
-    "bed", "beds", "bedding", "sheet", "sheets", "duvet", "curtain", "curtains", "sofa",
-    "couch", "kitchen", "baking", "pan", "cookware", "clock", "watch", "watches", "jewelry",
-    "ring", "necklace", "bracelet", "dress", "shirt", "tshirt", "pants", "jeans", "shoes",
-    "sneakers", "headphone", "headphones", "earphone", "earphones", "earbuds",
-    "pet", "pets", "dog", "cat", "garden", "flower", "makeup", "lipstick",
+    "airbag", "brake", "brakes", "headlight", "xenon", "hid", "neon",
+    "obd", "obd2", "scanner", "diagnostic", "tpms", "relay", "fuse", "inverter",
+    "starter", "booster", "transmitter", "bluetooth", "gps", "tracker", "radar",
+    "dashcam", "dvr", "radio", "carplay", "tint", "exhaust",
+    "bathroom", "toilet", "shower", "polyresin", "bedding", "duvet", "curtain", "curtains",
+    "sofa", "couch", "kitchen", "baking", "cookware", "jewelry", "necklace", "bracelet",
+    "dress", "shirt", "tshirt", "pants", "jeans", "sneakers", "makeup", "lipstick",
+    "pet", "pets", "dog", "cat", "flower",
     "lego", "disney", "marvel", "pokemon", "nike", "adidas", "gucci", "rolex", "dyson", "philips",
     "bmw", "audi", "mercedes", "benz", "volkswagen", "vw", "ford", "toyota", "honda",
     "yamaha", "kawasaki", "ducati", "suzuki", "ktm", "vespa", "piaggio", "peugeot",
@@ -113,7 +125,7 @@ PALABRAS_PROHIBIDAS_UE = {
 # Arquetipos funcionales exactos (evita anuncios parecidos a la vez sin bloquear familias distintas)
 REGLAS_ARQUETIPOS_MOTOR = [
     ("PARABRISAS_NIEVE", [("windshield", "snow"), ("windshield", "ice"), ("windscreen", "snow"), ("parabrisas", "hielo"), ("parabrisas", "nieve"), ("luna", "heladas")]),
-    ("PARASOL_COCHE", [("sunshade",), ("parasol",), ("parasoles",), ("windshield", "sun"), ("windscreen", "sun")]),
+    ("PARASOL_COCHE", [("sunshade",), ("parasol",), ("parasoles",), ("windshield", "sun"), ("windscreen", "sun"), ("sun", "visor")]),
     ("FUNDA_MOTO_EXTERIOR", [("motorcycle", "cover"), ("motorbike", "cover"), ("scooter", "cover"), ("funda", "moto"), ("cubierta", "moto")]),
     ("FUNDA_COCHE_EXTERIOR", [("car", "cover"), ("auto", "cover"), ("suv", "cover"), ("funda", "coche"), ("cubierta", "coche")]),
     ("ORGANIZADOR_MALETERO", [("trunk", "organizer"), ("trunk", "storage"), ("boot", "organizer"), ("organizador", "maletero")]),
@@ -141,7 +153,9 @@ REGLAS_ARQUETIPOS_MOTOR = [
     ("ESLINGA_REMOLQUE", [("tow", "strap"), ("towing",), ("eslinga",), ("remolque",)]),
     ("CLIPS_CABLES_COCHE", [("cable", "clip"), ("wire", "holder"), ("cord", "organizer"), ("clip", "cables"), ("sujetacables",)]),
     ("CANDADO_RED_CASCO", [("helmet", "lock"), ("helmet", "net"), ("helmet", "bag"), ("candado", "casco"), ("red", "casco")]),
-    ("PROTECTOR_PUERTA_PARAGOLPES", [("door", "guard"), ("bumper", "protector"), ("edge", "guard"), ("protector", "puerta"), ("protector", "paragolpes")]),
+    ("PROTECTOR_PUERTA_PARAGOLPES", [("door", "guard"), ("bumper", "protector"), ("edge", "guard"), ("scuff", "plate"), ("protector", "puerta"), ("protector", "paragolpes")]),
+    ("GUANTES_MOTO", [("motorcycle", "gloves"), ("riding", "gloves"), ("guantes", "moto")]),
+    ("MANOMETRO_NEUMATICOS", [("tire", "pressure"), ("tire", "gauge"), ("manometro",)]),
 ]
 
 def normalizar_texto_sin_tildes(texto):
@@ -150,6 +164,14 @@ def normalizar_texto_sin_tildes(texto):
     for a, b in reemplazos:
         t = t.replace(a, b)
     return t
+
+def parsear_precio_cj(valor, tomar_maximo=False):
+    """Extrae precio numérico limpio aunque CJ devuelva '$4.50', 'EUR 12.90' o '2.10 -- 5.40'."""
+    nums = re.findall(r"\d+(?:\.\d+)?", str(valor or ""))
+    if not nums:
+        return 0.0
+    valores = [float(x) for x in nums]
+    return max(valores) if tomar_maximo else min(valores)
 
 def extraer_arquetipos_motor(titulo):
     t = normalizar_texto_sin_tildes(titulo)
@@ -313,6 +335,30 @@ def obtener_access_token_cj():
 
 CJ_ACCESS_TOKEN = obtener_access_token_cj()
 
+def cj_request_seguro(method, url, json_body=None, reintentos=2):
+    """Petición a CJ con protección automática contra rate-limit (429 / 1600200)."""
+    headers = {"CJ-Access-Token": CJ_ACCESS_TOKEN, "Content-Type": "application/json"}
+    for intento in range(reintentos + 1):
+        try:
+            time.sleep(0.55 if intento == 0 else 1.4)
+            if method == "GET":
+                resp = requests.get(url, headers=headers, timeout=18)
+            else:
+                resp = requests.post(url, headers=headers, json=json_body, timeout=18)
+            data = resp.json()
+            msg = str(data.get("message", "")).lower()
+            if "disabled" in msg:
+                raise Exception("CJ tiene la API deshabilitada: entra en CJ > Authorization > API y pulsa Unfreeze/Reactivate.")
+            if not data.get("result") and ("many" in msg or "frequent" in msg or "limit" in msg or resp.status_code == 429):
+                continue
+            return data
+        except Exception as e:
+            if "disabled" in str(e).lower():
+                raise
+            if intento == reintentos:
+                return {}
+    return {}
+
 def llamar_groq(system_prompt, user_prompt, json_mode=True):
     url = "https://api.groq.com/openai/v1/chat/completions"
     headers = {
@@ -404,7 +450,6 @@ def extraer_errores_xml(res_xml):
     return " | ".join(errores_reales) if errores_reales else html.unescape(res_xml[:400])
 
 def es_error_desajuste_ubicacion(mensaje_error):
-    """Detecta cuando la ubicación (ej. España) choca con una política de envío desde el extranjero."""
     msg = str(mensaje_error or "").lower()
     return (
         "lp_itemlocationmisrep" in msg
@@ -533,21 +578,19 @@ def consultar_envio_real_cj(vid, origen_ue, destino_ue="ES"):
     if not vid:
         return None, None
     try:
-        time.sleep(0.4)
         url = "https://developers.cjdropshipping.com/api2.0/v1/logistic/freightCalculate"
-        headers = {"CJ-Access-Token": CJ_ACCESS_TOKEN, "Content-Type": "application/json"}
         payload = {
             "startCountryCode": origen_ue,
             "endCountryCode": destino_ue,
             "products": [{"quantity": 1, "vid": vid}]
         }
-        res = requests.post(url, headers=headers, json=payload, timeout=15).json()
+        res = cj_request_seguro("POST", url, json_body=payload, reintentos=1)
         opciones = res.get("data") or []
         if res.get("result") and isinstance(opciones, list) and opciones:
             validas = []
             for op in opciones:
                 try:
-                    precio = float(op.get("logisticPrice", 0))
+                    precio = parsear_precio_cj(op.get("logisticPrice", 0))
                     nombre = str(op.get("logisticName", "Standard"))
                     if precio > 0:
                         validas.append((precio, nombre))
@@ -676,9 +719,8 @@ def calcular_economia_blindada(coste_prod_real, envio_real_ue, mediana_competenc
 # ==============================================================================
 def obtener_detalle_variante_cj(pid):
     try:
-        time.sleep(0.4)
         url = f"https://developers.cjdropshipping.com/api2.0/v1/product/query?pid={pid}"
-        res = requests.get(url, headers={"CJ-Access-Token": CJ_ACCESS_TOKEN}, timeout=15).json()
+        res = cj_request_seguro("GET", url, reintentos=2)
         if not res.get("result"):
             return None, None, 0.0
         data = res.get("data") or {}
@@ -687,21 +729,15 @@ def obtener_detalle_variante_cj(pid):
         precio_max = 0.0
 
         for v in variantes:
-            try:
-                p = float(str(v.get("variantSellPrice", "0")).split("-")[0].strip())
-                if p >= precio_max:
-                    precio_max = p
-                    vid_elegido = v.get("vid")
-            except ValueError:
-                continue
+            p = parsear_precio_cj(v.get("variantSellPrice", "0"), tomar_maximo=True)
+            if p >= precio_max:
+                precio_max = p
+                vid_elegido = v.get("vid")
 
         if not vid_elegido and variantes:
             vid_elegido = variantes[0].get("vid")
         if precio_max <= 0:
-            try:
-                precio_max = float(str(data.get("sellPrice", "0")).split("-")[0].strip())
-            except ValueError:
-                precio_max = 0.0
+            precio_max = parsear_precio_cj(data.get("sellPrice", "0"), tomar_maximo=True)
 
         return data, vid_elegido, precio_max
     except Exception as e:
@@ -878,7 +914,6 @@ def agente_4_pedidos_y_tracking_automatico():
     try:
         root = ET.fromstring(res_xml)
         ns = {"eb": "urn:ebay:apis:eBLBaseComponents"}
-        headers_cj = {"CJ-Access-Token": CJ_ACCESS_TOKEN, "Content-Type": "application/json"}
 
         for order in root.findall(".//eb:Order", ns):
             order_id = order.findtext("eb:OrderID", default="", namespaces=ns)
@@ -902,12 +937,10 @@ def agente_4_pedidos_y_tracking_automatico():
             if not sku_pid:
                 continue
 
-            time.sleep(0.5)
-            det_cj = requests.get(
-                f"https://developers.cjdropshipping.com/api2.0/v1/shopping/order/getOrderDetail?orderId={requests.utils.quote(order_id)}",
-                headers=headers_cj,
-                timeout=15
-            ).json()
+            det_cj = cj_request_seguro(
+                "GET",
+                f"https://developers.cjdropshipping.com/api2.0/v1/shopping/order/getOrderDetail?orderId={requests.utils.quote(order_id)}"
+            )
 
             if det_cj.get("result") and det_cj.get("data"):
                 cj_data = det_cj["data"]
@@ -935,12 +968,11 @@ def agente_4_pedidos_y_tracking_automatico():
                     continue
 
                 if str(cj_data.get("orderStatus", "")).upper() in ("CREATED", "UNPAID"):
-                    pay_res = requests.post(
+                    pay_res = cj_request_seguro(
+                        "POST",
                         "https://developers.cjdropshipping.com/api2.0/v1/shopping/order/payBalance",
-                        headers=headers_cj,
-                        json={"orderId": cj_oid},
-                        timeout=15
-                    ).json()
+                        json_body={"orderId": cj_oid}
+                    )
                     if pay_res.get("result"):
                         enviar_telegram(f"💸 PEDIDO EUROMOTOR PAGADO CON CJ WALLET\nPedido eBay: {order_id}\nID CJ: {cj_oid}")
                 continue
@@ -991,25 +1023,21 @@ def agente_4_pedidos_y_tracking_automatico():
                 "products": [{"vid": vid, "quantity": cantidad}]
             }
 
-            time.sleep(0.5)
-            create_res = requests.post(
+            create_res = cj_request_seguro(
+                "POST",
                 "https://developers.cjdropshipping.com/api2.0/v1/shopping/order/createOrderV2",
-                headers=headers_cj,
-                json=payload_cj,
-                timeout=20
-            ).json()
+                json_body=payload_cj
+            )
 
             if create_res.get("result") and create_res.get("data"):
                 cj_order_id = str(create_res["data"])
                 pedidos_tramitados += 1
 
-                time.sleep(0.5)
-                pay_res = requests.post(
+                pay_res = cj_request_seguro(
+                    "POST",
                     "https://developers.cjdropshipping.com/api2.0/v1/shopping/order/payBalance",
-                    headers=headers_cj,
-                    json={"orderId": cj_order_id},
-                    timeout=15
-                ).json()
+                    json_body={"orderId": cj_order_id}
+                )
 
                 beneficio_pedido = round(ingreso_neto_ebay - coste_total_cj_pedido, 2)
                 if pay_res.get("result"):
@@ -1035,9 +1063,49 @@ def agente_4_pedidos_y_tracking_automatico():
     return pedidos_tramitados, trackings_subidos
 
 # ==============================================================================
-# AGENTE 1 (CAZADOR DE ACCESORIOS MOTOR UE): CJ API V2 + V1 ALMACENES UE
+# AGENTE 1 (CAZADOR EINSTEIN UE): Categorías CJ + Cascada 2 Niveles + Ranking
 # ==============================================================================
-def es_producto_seguro_motor_ue(titulo_en, categoria_cj=""):
+def obtener_categorias_cj_motor():
+    """Obtiene los categoryId oficiales de Automoción y Moto desde el árbol de categorías de CJ."""
+    res = cj_request_seguro("GET", "https://developers.cjdropshipping.com/api2.0/v1/product/getCategory", reintentos=1)
+    cat_ids = []
+    if not res.get("result"):
+        return cat_ids
+
+    claves_ok = ("automobile", "motorcycle", "car ", "cars", "auto ", "vehicle", "scooter")
+    claves_no = ("toy", "rc ", "model", "doll")
+
+    def recorrer_nodo(nodo):
+        if isinstance(nodo, list):
+            for el in nodo:
+                recorrer_nodo(el)
+            return
+        if not isinstance(nodo, dict):
+            return
+
+        nombre = (
+            str(nodo.get("categoryFirstName") or "")
+            + " "
+            + str(nodo.get("categorySecondName") or "")
+            + " "
+            + str(nodo.get("categoryName") or "")
+        ).lower()
+        cid = str(nodo.get("categorySecondId") or nodo.get("categoryId") or "").strip()
+
+        if cid and any(k in nombre for k in claves_ok) and not any(x in nombre for x in claves_no):
+            if cid not in cat_ids:
+                cat_ids.append(cid)
+
+        for k_sub in ("categorySecondList", "categoryThirdList", "children"):
+            if nodo.get(k_sub):
+                recorrer_nodo(nodo[k_sub])
+
+    recorrer_nodo(res.get("data"))
+    if cat_ids:
+        print(f"🗂️ [Árbol Categorías CJ] {len(cat_ids)} subcategorías oficiales de Motor detectadas.")
+    return cat_ids[:8]
+
+def es_producto_seguro_motor_ue(titulo_en, categoria_cj="", nivel_flex=1):
     texto_completo = normalizar_texto_sin_tildes(f"{titulo_en} {categoria_cj}")
     palabras = set(re.findall(r"[a-z0-9]+", texto_completo))
 
@@ -1052,28 +1120,39 @@ def es_producto_seguro_motor_ue(titulo_en, categoria_cj=""):
     if len(extraer_arquetipos_motor(titulo_en)) > 0:
         return True
 
-    return len(palabras.intersection(PALABRAS_OBLIGATORIAS_MOTOR)) > 0
+    cat_lower = normalizar_texto_sin_tildes(categoria_cj)
+    if any(k in cat_lower for k in ("automobile", "motorcycle", "car ", "vehicle", "auto ")):
+        return True
+
+    vocab = PALABRAS_OBLIGATORIAS_MOTOR if nivel_flex == 1 else PALABRAS_EXPANSION_MOVILIDAD
+    return len(palabras.intersection(vocab)) > 0
 
 def extraer_urls_fotos_cj(det_data, prod):
     """Extrae todas las fotos válidas desde productImageSet o productImage."""
     brutas = []
-    img_set = det_data.get("productImageSet")
-    if isinstance(img_set, list):
-        brutas.extend(img_set)
-    elif isinstance(img_set, str) and img_set.strip():
-        txt = img_set.strip()
-        if txt.startswith("["):
-            try:
-                parsed = json.loads(txt)
-                if isinstance(parsed, list):
-                    brutas.extend(parsed)
-            except Exception:
-                pass
-        if not brutas:
-            brutas.extend([p.strip() for p in txt.split(",") if p.strip()])
+    if isinstance(det_data, dict):
+        img_set = det_data.get("productImageSet")
+        if isinstance(img_set, list):
+            brutas.extend(img_set)
+        elif isinstance(img_set, str) and img_set.strip():
+            txt = img_set.strip()
+            if txt.startswith("["):
+                try:
+                    parsed = json.loads(txt)
+                    if isinstance(parsed, list):
+                        brutas.extend(parsed)
+                except Exception:
+                    pass
+            if not brutas:
+                brutas.extend([p.strip() for p in txt.split(",") if p.strip()])
+
+        for campo in ("productImage", "bigImage", "bigImg"):
+            val = str(det_data.get(campo) or "").strip()
+            if val.startswith("http") and val not in brutas:
+                brutas.append(val)
 
     for campo in ("productImage", "bigImage", "bigImg"):
-        val = str(det_data.get(campo) or prod.get(campo) or "").strip()
+        val = str(prod.get(campo) or "").strip()
         if val.startswith("http") and val not in brutas:
             brutas.append(val)
 
@@ -1086,70 +1165,58 @@ def extraer_urls_fotos_cj(det_data, prod):
             limpias.append(u)
     return limpias[:12]
 
-def consultar_catalogo_cj_ue(pais, kw, pagina):
-    """Consulta CJ Product List V2 (oficial activo) con respaldo automático en V1."""
-    headers_cj = {"CJ-Access-Token": CJ_ACCESS_TOKEN}
+def consultar_catalogo_cj_ue(pais, kw="", pagina=1, cat_id=""):
+    """Consulta CJ Product List V2 por categoría oficial de motor o palabra clave en almacenes UE."""
     productos_normalizados = []
 
-    # 1. Endpoint oficial V2 (donde viven realmente los inventarios de PL, FR, IT, CZ, NL, BE)
     url_v2 = f"https://developers.cjdropshipping.com/api2.0/v1/product/listV2?countryCode={pais}&page={pagina}&size=100&isWarehouse=true"
+    if cat_id:
+        url_v2 += f"&categoryId={requests.utils.quote(cat_id)}"
     if kw:
         url_v2 += f"&keyWord={requests.utils.quote(kw)}"
 
-    try:
-        res_v2 = requests.get(url_v2, headers=headers_cj, timeout=15).json()
-        if not res_v2.get("result"):
-            msg_cj = str(res_v2.get("message", ""))
-            if "disabled" in msg_cj.lower():
-                raise Exception("CJ tiene la API deshabilitada: entra en CJ > Authorization > API y pulsa Unfreeze/Reactivate.")
-        else:
-            data_v2 = res_v2.get("data") or {}
-            bloques = data_v2.get("content") or []
-            if isinstance(bloques, list):
-                for b in bloques:
-                    plist = (b or {}).get("productList") or []
-                    for it in plist:
-                        productos_normalizados.append({
-                            "pid": it.get("id") or it.get("pid"),
-                            "productNameEn": it.get("nameEn") or it.get("productNameEn") or "",
-                            "categoryName": it.get("threeCategoryName") or it.get("twoCategoryName") or "",
-                            "sellPrice": it.get("sellPrice") or it.get("nowPrice") or "0",
-                            "productImage": it.get("bigImage") or it.get("productImage") or "",
-                            "listedNum": it.get("listedNum") or 0
-                        })
-            if isinstance(data_v2.get("list"), list):
-                productos_normalizados.extend(data_v2["list"])
-    except Exception as e:
-        if "disabled" in str(e).lower():
-            raise
+    res_v2 = cj_request_seguro("GET", url_v2, reintentos=1)
+    if res_v2.get("result"):
+        data_v2 = res_v2.get("data") or {}
+        bloques = data_v2.get("content") or []
+        if isinstance(bloques, list):
+            for b in bloques:
+                plist = (b or {}).get("productList") or []
+                for it in plist:
+                    productos_normalizados.append({
+                        "pid": it.get("id") or it.get("pid"),
+                        "productNameEn": it.get("nameEn") or it.get("productNameEn") or "",
+                        "categoryName": it.get("threeCategoryName") or it.get("twoCategoryName") or "",
+                        "sellPrice": it.get("sellPrice") or it.get("nowPrice") or "0",
+                        "productImage": it.get("bigImage") or it.get("productImage") or "",
+                        "listedNum": it.get("listedNum") or 0
+                    })
+        if isinstance(data_v2.get("list"), list):
+            productos_normalizados.extend(data_v2["list"])
 
-    # 2. Respaldo V1 si V2 vino vacío para esa consulta
-    if not productos_normalizados:
+    if not productos_normalizados and not cat_id:
         url_v1 = f"https://developers.cjdropshipping.com/api2.0/v1/product/list?countryCode={pais}&pageNum={pagina}&pageSize=100"
         if kw:
             url_v1 += f"&keyword={requests.utils.quote(kw)}"
-        try:
-            res_v1 = requests.get(url_v1, headers=headers_cj, timeout=15).json()
-            if res_v1.get("result"):
-                productos_normalizados.extend((res_v1.get("data") or {}).get("list") or [])
-        except Exception:
-            pass
+        res_v1 = cj_request_seguro("GET", url_v1, reintentos=1)
+        if res_v1.get("result"):
+            productos_normalizados.extend((res_v1.get("data") or {}).get("list") or [])
 
     return productos_normalizados
 
 def ordenar_candidatos_mix_inteligente(candidatos, precios_activos, paises_prioritarios=None):
-    """Prioriza los almacenes europeos compatibles/probados y equilibra gama económica vs normal."""
+    """Ordena por demanda (listedNum), beneficio neto y ventaja vs rivales, equilibrando precios."""
     baratos_activos = sum(1 for p in precios_activos if p <= 16.95)
     normales_activos = sum(1 for p in precios_activos if 16.95 < p <= PRECIO_MAXIMO_IDEAL)
     preferir_normales = baratos_activos > normales_activos
     prio_set = set(paises_prioritarios or ALMACENES_UE_FUERA_ES)
 
     clave_calidad = lambda x: (
+        x.get("nivel_flex", 1) == 1,
         x["almacen"] in prio_set,
-        x["almacen"] != "ES",
         x["mediana_comp"] is not None and x["ventaja_precio"] > 0,
-        x["beneficio_neto"],
-        x["listed_num"]
+        x["listed_num"],
+        x["beneficio_neto"]
     )
 
     ideales_baratos = [c for c in candidatos if c["precio_venta"] <= 16.95]
@@ -1177,14 +1244,16 @@ def agente_1_cazar_candidatos_motor(
     skus_excluidos,
     titulos_excluidos,
     precios_activos,
+    perfiles=None,
     paises_probados=None,
     almacenes_excluidos=None,
-    max_candidatos=12
+    max_candidatos=15
 ):
     excluidos = set(almacenes_excluidos or [])
 
-    # Si tus anuncios activos en eBay son de fuera de ES (ej. PL/FR/IT), excluye ES directamente para no chocar con la política de envío
-    if paises_probados and "ES" not in paises_probados:
+    # Si solo hay 1 política de envío en eBay y los anuncios activos son de fuera de ES, excluye ES automáticamente
+    tiene_doble_politica = bool(perfiles and len(perfiles.get("all_shipping", [])) >= 2)
+    if not tiene_doble_politica and paises_probados and "ES" not in paises_probados:
         excluidos.add("ES")
 
     paises_activos = [p for p in ALMACENES_UE_PERMITIDOS if p not in excluidos]
@@ -1199,19 +1268,25 @@ def agente_1_cazar_candidatos_motor(
     if "ES" in paises_activos and "ES" not in orden_paises:
         orden_paises.append("ES")
 
-    print(f"🔍 [Agente 1 - Radar Motor UE V2] Escaneando almacenes en orden: {', '.join(orden_paises)}...")
+    print(f"🔍 [Agente 1 - Radar Einstein UE] Escaneando almacenes en orden: {', '.join(orden_paises)}...")
+    cat_ids_motor = obtener_categorias_cj_motor()
 
-    # Consultas directas por palabra clave de automoción/moto + inventario general en cada almacén UE
+    # Plan Nivel 1: Categorías oficiales de Motor + palabras clave de automoción/moto + catálogo general UE
     consultas_plan = []
-    for kw in ("car", "auto", "motorcycle", "seat", "trunk", "cover", "holder", "mat", "bag", ""):
+    for cid_cj in cat_ids_motor:
+        for pais in orden_paises[:4]:
+            consultas_plan.append((pais, "", 1, cid_cj))
+    for kw in ("car", "motorcycle", "scooter", "trunk", "seat", "windshield", "mirror", "handlebar", "tire", "detailing", "organizer", ""):
         for pais in orden_paises:
-            consultas_plan.append((pais, kw, 1))
+            consultas_plan.append((pais, kw, 1, ""))
     for pais in orden_paises:
-        consultas_plan.append((pais, "", 2))
+        consultas_plan.append((pais, "", 2, ""))
+        consultas_plan.append((pais, "", 3, ""))
 
     candidatos = []
     vistos = set(skus_excluidos)
     titulos_referencia = list(titulos_excluidos)
+    pool_bruto_reserva = []
     stats = {
         "consultas_cj": 0,
         "revisados": 0,
@@ -1223,116 +1298,128 @@ def agente_1_cazar_candidatos_motor(
         "caro_vs_ebay": 0
     }
 
-    for pais, kw, pagina in consultas_plan:
+    def evaluar_producto_cj(prod, pais, nivel_flex):
+        pid = str(prod.get("pid") or "").strip()
+        titulo_en = str(prod.get("productNameEn") or "").strip()
+        cat_cj = str(prod.get("categoryName") or "").strip()
+        if not pid or not titulo_en:
+            return False
+
+        if not es_producto_seguro_motor_ue(titulo_en, cat_cj, nivel_flex=nivel_flex):
+            stats["filtro_motor"] += 1
+            return False
+
+        if es_producto_repetido(titulo_en, titulos_referencia):
+            stats["duplicados"] += 1
+            return False
+
+        coste_base = parsear_precio_cj(prod.get("sellPrice", "0"), tomar_maximo=False)
+        if not (0.50 <= coste_base <= 31.00):
+            stats["precio_fuera"] += 1
+            return False
+
+        try:
+            listed_num = int(prod.get("listedNum") or 0)
+        except (ValueError, TypeError):
+            listed_num = 0
+
+        det_data, vid, coste_variante_max = obtener_detalle_variante_cj(pid)
+        if not det_data or not vid:
+            stats["calidad_fotos"] += 1
+            return False
+
+        coste_prod_real = max(coste_base, coste_variante_max)
+        if coste_prod_real > 31.00:
+            stats["precio_fuera"] += 1
+            return False
+
+        fotos_limpias = extraer_urls_fotos_cj(det_data, prod)
+        if len(fotos_limpias) < 1:
+            stats["calidad_fotos"] += 1
+            return False
+
+        envio_es, _ = consultar_envio_real_cj(vid, pais, "ES")
+        envio_fr, _ = consultar_envio_real_cj(vid, pais, "FR")
+        tarifas_validas = [t for t in (envio_es, envio_fr) if t is not None]
+        envio_real_ue = max(tarifas_validas) if tarifas_validas else ENVIO_RESPALDO_CONSERVADOR
+
+        eco_base = calcular_economia_blindada(coste_prod_real, envio_real_ue, None)
+        if eco_base["precio_minimo"] > PRECIO_MAXIMO_FLEXIBLE or eco_base["beneficio_neto"] < 1.50:
+            stats["margen_bajo"] += 1
+            return False
+
+        comp = espiar_competencia_ebay_es(titulo_en)
+        mediana_comp = comp["mediana"] if comp else None
+        titulos_rivales = comp["titulos_top"] if comp else []
+
+        if mediana_comp and eco_base["precio_minimo"] > mediana_comp + 5.50:
+            stats["caro_vs_ebay"] += 1
+            return False
+
+        eco = calcular_economia_blindada(coste_prod_real, envio_real_ue, mediana_comp)
+        ventaja_precio = round((mediana_comp - eco["precio_venta"]), 2) if mediana_comp else 0.0
+        etiqueta_gama = "Económico" if eco["precio_venta"] <= 16.95 else ("Normal" if eco["precio_venta"] <= PRECIO_MAXIMO_IDEAL else "Premium >29€")
+
+        print(f"✅ [Candidato N{nivel_flex} {etiqueta_gama} #{len(candidatos)+1}] ({pais}) {titulo_en[:42]} | PVP: {eco['precio_venta']}€ (+{eco['beneficio_neto']}€)")
+        titulos_referencia.append(titulo_en)
+        candidatos.append({
+            "sku": pid,
+            "vid": vid,
+            "almacen": pais,
+            "listed_num": listed_num,
+            "nivel_flex": nivel_flex,
+            "titulo_en": titulo_en,
+            "descripcion_en": det_data.get("description") or titulo_en,
+            "fotos": fotos_limpias,
+            "coste_cj": eco["coste_cj"],
+            "envio_real_ue": eco["envio_real_ue"],
+            "envio_asegurado": eco["envio_asegurado"],
+            "coste_total_cj": eco["coste_total_cj"],
+            "precio_venta": eco["precio_venta"],
+            "comision_ebay": eco["comision_ebay"],
+            "coste_promo": eco["coste_promo"],
+            "beneficio_neto": eco["beneficio_neto"],
+            "beneficio_siguientes": eco["beneficio_siguientes"],
+            "oferta_minima": eco["oferta_minima"],
+            "oferta_autoaceptar": eco["oferta_autoaceptar"],
+            "mediana_comp": mediana_comp,
+            "ventaja_precio": ventaja_precio,
+            "titulos_rivales": titulos_rivales,
+            "gama": etiqueta_gama
+        })
+        return True
+
+    # Ejecución Nivel 1 (Motor puro)
+    for pais, kw, pagina, cid_cj in consultas_plan:
         if len(candidatos) >= max_candidatos:
             break
-        if sum(1 for c in candidatos if c["almacen"] == pais) >= 3:
+        if sum(1 for c in candidatos if c["almacen"] == pais) >= 4:
             continue
 
         stats["consultas_cj"] += 1
-        time.sleep(0.4)
-        productos_lista = consultar_catalogo_cj_ue(pais, kw, pagina)
+        productos_lista = consultar_catalogo_cj_ue(pais, kw=kw, pagina=pagina, cat_id=cid_cj)
         if productos_lista:
-            etiqueta_kw = f"kw='{kw}'" if kw else "inventario directo"
-            print(f"📦 CJ Almacén {pais} ({etiqueta_kw}, p.{pagina}): {len(productos_lista)} productos.")
+            etiqueta = f"cat={cid_cj}" if cid_cj else (f"kw='{kw}'" if kw else "catálogo UE")
+            print(f"📦 CJ Almacén {pais} ({etiqueta}, p.{pagina}): {len(productos_lista)} productos.")
 
         for prod in productos_lista:
-            if len(candidatos) >= max_candidatos or sum(1 for c in candidatos if c["almacen"] == pais) >= 3:
+            if len(candidatos) >= max_candidatos or sum(1 for c in candidatos if c["almacen"] == pais) >= 4:
                 break
-
             pid = str(prod.get("pid") or "").strip()
-            titulo_en = str(prod.get("productNameEn") or "").strip()
-            cat_cj = str(prod.get("categoryName") or "").strip()
             if not pid or pid in vistos:
                 continue
-
             vistos.add(pid)
             stats["revisados"] += 1
+            if not evaluar_producto_cj(prod, pais, nivel_flex=1):
+                pool_bruto_reserva.append((prod, pais))
 
-            if not es_producto_seguro_motor_ue(titulo_en, cat_cj):
-                stats["filtro_motor"] += 1
-                continue
-
-            if es_producto_repetido(titulo_en, titulos_referencia):
-                stats["duplicados"] += 1
-                continue
-
-            precio_raw = str(prod.get("sellPrice", "0")).split("-")[0].strip()
-            try:
-                coste_base = float(precio_raw)
-            except ValueError:
-                stats["precio_fuera"] += 1
-                continue
-
-            if not (0.75 <= coste_base <= 26.00):
-                stats["precio_fuera"] += 1
-                continue
-
-            try:
-                listed_num = int(prod.get("listedNum") or 0)
-            except (ValueError, TypeError):
-                listed_num = 0
-
-            det_data, vid, coste_variante_max = obtener_detalle_variante_cj(pid)
-            if not det_data or not vid:
-                stats["calidad_fotos"] += 1
-                continue
-            coste_prod_real = max(coste_base, coste_variante_max)
-
-            fotos_limpias = extraer_urls_fotos_cj(det_data, prod)
-            if len(fotos_limpias) < 1:
-                stats["calidad_fotos"] += 1
-                continue
-
-            envio_es, _ = consultar_envio_real_cj(vid, pais, "ES")
-            envio_fr, _ = consultar_envio_real_cj(vid, pais, "FR")
-            tarifas_validas = [t for t in (envio_es, envio_fr) if t is not None]
-            envio_real_ue = max(tarifas_validas) if tarifas_validas else ENVIO_RESPALDO_CONSERVADOR
-
-            eco_base = calcular_economia_blindada(coste_prod_real, envio_real_ue, None)
-            if eco_base["precio_minimo"] > PRECIO_MAXIMO_FLEXIBLE or eco_base["beneficio_neto"] < 1.50:
-                stats["margen_bajo"] += 1
-                continue
-
-            comp = espiar_competencia_ebay_es(titulo_en)
-            mediana_comp = comp["mediana"] if comp else None
-            titulos_rivales = comp["titulos_top"] if comp else []
-
-            if mediana_comp and eco_base["precio_minimo"] > mediana_comp + 4.50:
-                stats["caro_vs_ebay"] += 1
-                print(f"⏭️ Descartado por precio alto vs eBay UE ({eco_base['precio_minimo']}€ vs mediana {mediana_comp}€): {titulo_en[:35]}")
-                continue
-
-            eco = calcular_economia_blindada(coste_prod_real, envio_real_ue, mediana_comp)
-            ventaja_precio = round((mediana_comp - eco["precio_venta"]), 2) if mediana_comp else 0.0
-            etiqueta_gama = "Económico" if eco["precio_venta"] <= 16.95 else ("Normal" if eco["precio_venta"] <= PRECIO_MAXIMO_IDEAL else "Flexible >29€")
-
-            print(f"✅ [Candidato {etiqueta_gama} #{len(candidatos)+1}] ({pais}) {titulo_en[:42]} | PVP: {eco['precio_venta']}€ (+{eco['beneficio_neto']}€)")
-            titulos_referencia.append(titulo_en)
-            candidatos.append({
-                "sku": pid,
-                "vid": vid,
-                "almacen": pais,
-                "listed_num": listed_num,
-                "titulo_en": titulo_en,
-                "descripcion_en": det_data.get("description") or titulo_en,
-                "fotos": fotos_limpias,
-                "coste_cj": eco["coste_cj"],
-                "envio_real_ue": eco["envio_real_ue"],
-                "envio_asegurado": eco["envio_asegurado"],
-                "coste_total_cj": eco["coste_total_cj"],
-                "precio_venta": eco["precio_venta"],
-                "comision_ebay": eco["comision_ebay"],
-                "coste_promo": eco["coste_promo"],
-                "beneficio_neto": eco["beneficio_neto"],
-                "beneficio_siguientes": eco["beneficio_siguientes"],
-                "oferta_minima": eco["oferta_minima"],
-                "oferta_autoaceptar": eco["oferta_autoaceptar"],
-                "mediana_comp": mediana_comp,
-                "ventaja_precio": ventaja_precio,
-                "titulos_rivales": titulos_rivales,
-                "gama": etiqueta_gama
-            })
+    # Ejecución Nivel 2 (Auto-Expansión si Nivel 1 encontró menos de 3 candidatos)
+    if len(candidatos) < 3 and pool_bruto_reserva:
+        print(f"🧠 [Cascada Nivel 2] Ampliando a herramientas, cuidado del coche y equipamiento de viaje ({len(pool_bruto_reserva)} ítems en reserva)...")
+        for prod, pais in pool_bruto_reserva:
+            if len(candidatos) >= 8:
+                break
+            evaluar_producto_cj(prod, pais, nivel_flex=2)
 
     resumen_stats = (
         f"Consultas UE: {stats['consultas_cj']} | Revisados: {stats['revisados']} | "
@@ -1512,6 +1599,11 @@ def obtener_politicas_vendedor_ebay(ship_profiles_probados=None):
         if not perfiles["shipping_ue"]:
             perfiles["shipping_ue"] = perfiles["shipping"]
         if not perfiles["shipping_es"]:
+            for pid_txt, _, _ in perfiles["all_shipping"]:
+                if pid_txt != perfiles["shipping_ue"]:
+                    perfiles["shipping_es"] = pid_txt
+                    break
+        if not perfiles["shipping_es"]:
             perfiles["shipping_es"] = perfiles["shipping"]
 
         if perfiles["opted_in"]:
@@ -1533,7 +1625,7 @@ def limpiar_texto_politica_ebay(texto):
         "militar", "tactico", "táctico", "policia", "policía", "emergencia", "rescate",
         "iman", "imán", "imanes", "magnetico", "magnético", "magnetica", "magnética",
         "neodimio", "magsafe", "litio", "bateria", "batería", "laser", "láser",
-        "led", "xenon", "xenón", "radar", "inhibidor", "airbag", "cinturon", "cinturón",
+        "xenon", "xenón", "radar", "inhibidor", "airbag", "cinturon", "cinturón",
         "hebilla", "rompecristales", "navaja", "cuchillo", "medico", "médico",
         "terapeutico", "terapéutico", "masaje", "bebe", "bebé", "infantil",
         "dropshipping", "ebay", "amazon", "aliexpress", "paypal", "whatsapp",
@@ -2024,7 +2116,7 @@ def ejecutar_intentos_publicacion(candidatos, perfiles, titulos_activos, podados
     return False, ultimo_error, detalle_fallo_diag, detener_todo
 
 if __name__ == "__main__":
-    print("=== ARRANCANDO EUROMOTOR HUB PRO: INSPECCIÓN REAL + CJ API V2 UE ===")
+    print("=== ARRANCANDO EUROMOTOR HUB EINSTEIN: CATEGORÍAS MOTOR CJ + CASCADA UE ===")
 
     # 1. Vigilancia obligatoria (0,00€): rotación rápida 10d + escudo CJ + pedidos + trackings + mensajes
     skus_activos, titulos_activos, precios_activos, podados, ganadores, cupo_real, paises_probados, ship_profiles_probados = agente_6_datos_podar_catalogo()
@@ -2051,16 +2143,17 @@ if __name__ == "__main__":
             skus_activos,
             titulos_activos,
             precios_activos,
+            perfiles=perfiles,
             paises_probados=paises_probados,
             almacenes_excluidos=almacenes_bloqueados_politica,
-            max_candidatos=12
+            max_candidatos=15
         )
 
         publicado_ok, ultimo_error, detalle_fallo_diag, detener_todo = ejecutar_intentos_publicacion(
             candidatos_r1, perfiles, titulos_activos, podados, pedidos_nuevos, trackings_subidos, ganadores, almacenes_bloqueados_politica
         )
 
-        # Ronda 2 (Auto-Rescate): Si algún almacén (ej. ES) fue vetado por política y aún no se ha publicado, relanza excluyéndolo
+        # Ronda 2 (Auto-Rescate): Si algún almacén fue vetado por política y aún no se ha publicado, relanza excluyéndolo
         if not publicado_ok and not detener_todo and almacenes_bloqueados_politica:
             print(f"🔁 [Ronda 2 Auto-Rescate UE] Relanzando radar excluyendo {sorted(almacenes_bloqueados_politica)}...")
             skus_vistos_r2 = list(set(skus_activos + [c["sku"] for c in candidatos_r1]))
@@ -2068,9 +2161,10 @@ if __name__ == "__main__":
                 skus_vistos_r2,
                 titulos_activos,
                 precios_activos,
+                perfiles=perfiles,
                 paises_probados=paises_probados,
                 almacenes_excluidos=almacenes_bloqueados_politica,
-                max_candidatos=12
+                max_candidatos=15
             )
             resumen_radar = resumen_radar_2
             if candidatos_r2:
