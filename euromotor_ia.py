@@ -52,7 +52,7 @@ MARGEN_PROPORCIONAL_COSTE = 0.22  # 22% mínimo sobre coste total CJ+envío para
 PRECIO_MAXIMO_IDEAL = 29.95       # Rango principal para el mix diario (6,95€ - 29,95€)
 PRECIO_MAXIMO_FLEXIBLE = 44.95    # Si solo hay candidatos >29,95€, permite subirlos hasta 44,95€
 
-# 7 Almacenes UE seguros (ES priorizado a fondo para evitar bloqueos transfronterizos; DE excluida)
+# 7 Almacenes UE seguros (DE excluida)
 ALMACENES_UE_PERMITIDOS = ["ES", "FR", "PL", "IT", "CZ", "NL", "BE"]
 INFO_ALMACENES_UE = {
     "ES": {"nombre": "España", "ubicacion": "Barcelona, España", "cp": "08001", "dispatch": 2},
@@ -390,7 +390,7 @@ def extraer_errores_xml(res_xml):
                     params.append(html.unescape(pval))
             if msg and sev.lower() == "error":
                 prefijo = f"[Código eBay {code}] " if code else ""
-                sufijo = f" [{', '.join(params)}]" if params else ""
+                sufijo = f" [{', '.join(params[:2])}]" if params else ""
                 errores_reales.append(prefijo + html.unescape(msg) + sufijo)
     except Exception:
         pass
@@ -400,6 +400,19 @@ def extraer_errores_xml(res_xml):
         errores_reales = [e for e in brutos if "pending-payments" not in e.lower() and "retenidos durante un tiempo" not in e.lower()]
 
     return " | ".join(errores_reales) if errores_reales else html.unescape(res_xml[:400])
+
+def es_error_desajuste_ubicacion(mensaje_error):
+    """Detecta cuando la ubicación (ej. España) choca con una política de envío desde el extranjero."""
+    msg = str(mensaje_error or "").lower()
+    return (
+        "lp_itemlocationmisrep" in msg
+        or "shippingmismatch" in msg
+        or "falsedad en la ubicación" in msg
+        or "falsedad en la ubicacion" in msg
+        or "fuera de españa" in msg
+        or "fuera de espana" in msg
+        or "1032425" in msg
+    )
 
 def es_error_limite_vendedor(mensaje_error):
     msg = str(mensaje_error or "").lower()
@@ -431,6 +444,8 @@ def es_error_alta_vendedor(mensaje_error):
     return any(k in msg for k in claves_alta)
 
 def es_error_politica_texto(mensaje_error):
+    if es_error_desajuste_ubicacion(mensaje_error):
+        return False
     msg = str(mensaje_error or "").lower()
     return (
         "palabras prohibidas" in msg
@@ -989,7 +1004,7 @@ def agente_4_pedidos_y_tracking_automatico():
     return pedidos_tramitados, trackings_subidos
 
 # ==============================================================================
-# AGENTE 1 (CAZADOR DE ACCESORIOS MOTOR UE): Mix Inteligente + Prioridad ES
+# AGENTE 1 (CAZADOR DE ACCESORIOS MOTOR UE): Mix Inteligente + Equilibrio UE
 # ==============================================================================
 def es_producto_seguro_motor_ue(titulo_en, categoria_cj=""):
     texto_completo = normalizar_texto_sin_tildes(f"{titulo_en} {categoria_cj}")
@@ -1008,14 +1023,13 @@ def es_producto_seguro_motor_ue(titulo_en, categoria_cj=""):
 
     return len(palabras.intersection(PALABRAS_OBLIGATORIAS_MOTOR)) > 0
 
-def ordenar_candidatos_mix_inteligente(candidatos, precios_activos):
-    """Prioriza almacén ES (nacional) y equilibra baratos (<=16,95€) y normales (17€-29,95€)."""
+def ordenar_candidatos_mix_inteligente(candidatos, precios_activos, preferir_ue_fuera_es=False):
+    """Equilibra precios (<=16,95€ vs 17€-29,95€) y ordena almacenes según política de envío."""
     baratos_activos = sum(1 for p in precios_activos if p <= 16.95)
     normales_activos = sum(1 for p in precios_activos if 16.95 < p <= PRECIO_MAXIMO_IDEAL)
     preferir_normales = baratos_activos > normales_activos
 
     clave_calidad = lambda x: (
-        x["almacen"] == "ES",
         x["mediana_comp"] is not None and x["ventaja_precio"] > 0,
         x["beneficio_neto"],
         x["listed_num"]
@@ -1046,24 +1060,29 @@ def ordenar_candidatos_mix_inteligente(candidatos, precios_activos):
 
         return mix_ideal + flexibles_altos
 
+    if preferir_ue_fuera_es:
+        return mezclar_bloque(ue_cands) + mezclar_bloque(es_cands)
     return mezclar_bloque(es_cands) + mezclar_bloque(ue_cands)
 
-def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, precios_activos, max_candidatos=10):
-    print("🔍 [Agente 1 - Radar Motor UE] Buscando mix de accesorios seguros (ES a fondo + 6 almacenes UE)...")
+def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, precios_activos, perfiles=None, max_candidatos=12):
+    print("🔍 [Agente 1 - Radar Motor UE] Buscando mix equilibrado de accesorios en los 7 almacenes UE...")
     headers_cj = {"CJ-Access-Token": CJ_ACCESS_TOKEN}
 
-    consultas_plan = [
-        ("ES", "", 1), ("ES", "", 2), ("ES", "", 3), ("ES", "", 4),
-        ("ES", "car", 1), ("ES", "car", 2), ("ES", "motorcycle", 1), ("ES", "auto", 1),
-        ("ES", "seat", 1), ("ES", "trunk", 1), ("ES", "cover", 1), ("ES", "holder", 1),
-    ]
+    # Si eBay solo tiene política de envío desde fuera de España, prioriza almacenes UE (FR/PL/IT/CZ/NL/BE)
+    solo_envio_extranjero = bool(perfiles and perfiles.get("opted_in") and perfiles.get("solo_extranjero"))
 
+    consultas_es = [
+        ("ES", "", 1), ("ES", "", 2), ("ES", "car", 1), ("ES", "motorcycle", 1), ("ES", "seat", 1), ("ES", "holder", 1)
+    ]
     otros_ue = ["FR", "PL", "IT", "CZ", "NL", "BE"]
     random.shuffle(otros_ue)
+    consultas_ue = []
     for pais in otros_ue:
-        consultas_plan.append((pais, "", 1))
-        consultas_plan.append((pais, "car", 1))
-        consultas_plan.append((pais, "motorcycle", 1))
+        consultas_ue.append((pais, "", 1))
+        consultas_ue.append((pais, "car", 1))
+        consultas_ue.append((pais, "motorcycle", 1))
+
+    consultas_plan = (consultas_ue + consultas_es) if solo_envio_extranjero else (consultas_es + consultas_ue)
 
     candidatos = []
     vistos = set(skus_excluidos)
@@ -1079,7 +1098,12 @@ def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, precios_a
         "caro_vs_ebay": 0
     }
 
-    for pais, kw, pagina in consultas_plan[:30]:
+    for pais, kw, pagina in consultas_plan[:26]:
+        if pais == "ES" and sum(1 for c in candidatos if c["almacen"] == "ES") >= 4:
+            continue
+        if pais != "ES" and sum(1 for c in candidatos if c["almacen"] != "ES") >= 8:
+            continue
+
         stats["consultas_cj"] += 1
         time.sleep(0.45)
         url_cj = f"https://developers.cjdropshipping.com/api2.0/v1/product/list?countryCode={pais}&pageNum={pagina}&pageSize=100"
@@ -1103,6 +1127,11 @@ def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, precios_a
             print(f"📦 CJ Almacén {pais} ({etiqueta_kw}, p.{pagina}): {len(productos_lista)} productos.")
 
         for prod in productos_lista:
+            if pais == "ES" and sum(1 for c in candidatos if c["almacen"] == "ES") >= 4:
+                break
+            if pais != "ES" and sum(1 for c in candidatos if c["almacen"] != "ES") >= 8:
+                break
+
             pid = str(prod.get("pid") or "").strip()
             titulo_en = str(prod.get("productNameEn") or "").strip()
             cat_cj = str(prod.get("categoryName") or "").strip()
@@ -1223,7 +1252,7 @@ def agente_1_cazar_candidatos_motor(skus_excluidos, titulos_excluidos, precios_a
     )
     print(f"📊 [Resumen Radar CJ] {resumen_stats}")
 
-    candidatos_ordenados = ordenar_candidatos_mix_inteligente(candidatos, precios_activos)
+    candidatos_ordenados = ordenar_candidatos_mix_inteligente(candidatos, precios_activos, preferir_ue_fuera_es=solo_envio_extranjero)
     return candidatos_ordenados, resumen_stats
 
 # ==============================================================================
@@ -1288,7 +1317,7 @@ def agente_2_diseno_multimedia(producto):
     return lista_variantes
 
 # ==============================================================================
-# AGENTE 3 (TIENDA MOTOR UE SIN ALEMANIA): Fotos EPS eBay + IA Anti-Bloqueos
+# AGENTE 3 (TIENDA MOTOR UE SIN ALEMANIA): Emparejamiento Política Envío + IA
 # ==============================================================================
 def obtener_categorias_hoja_ebay_es(query_es, titulo_es=""):
     print("📂 [Agente 3] Buscando subcategorías hoja válidas en eBay España (Tree 186)...")
@@ -1336,7 +1365,16 @@ def obtener_politicas_vendedor_ebay():
       <ShowSellerProfilePreferences>true</ShowSellerProfilePreferences>
     </GetUserPreferencesRequest>"""
     res_xml = ebay_xml_call("GetUserPreferences", xml)
-    perfiles = {"opted_in": False, "shipping": None, "return": None, "payment": None}
+    perfiles = {
+        "opted_in": False,
+        "shipping": None,
+        "shipping_es": None,
+        "shipping_ue": None,
+        "all_shipping": [],
+        "solo_extranjero": False,
+        "return": None,
+        "payment": None
+    }
 
     try:
         root = ET.fromstring(res_xml)
@@ -1348,17 +1386,41 @@ def obtener_politicas_vendedor_ebay():
         for prof in root.findall(".//eb:SupportedSellerProfile", ns):
             ptype = prof.find("eb:ProfileType", ns)
             pid = prof.find("eb:ProfileID", ns)
+            pname_el = prof.find("eb:ProfileName", ns)
+            summary_el = prof.find("eb:ShortSummary", ns)
             if ptype is None or pid is None:
                 continue
-            if ptype.text == "SHIPPING" and not perfiles["shipping"]:
-                perfiles["shipping"] = pid.text
+
+            pid_txt = pid.text.strip()
+            pname_txt = pname_el.text.strip() if (pname_el is not None and pname_el.text) else ""
+            sum_txt = summary_el.text.strip() if (summary_el is not None and summary_el.text) else ""
+            desc_lower = f"{pname_txt} {sum_txt}".lower()
+
+            if ptype.text == "SHIPPING":
+                perfiles["all_shipping"].append((pid_txt, pname_txt, sum_txt))
+                if not perfiles["shipping"]:
+                    perfiles["shipping"] = pid_txt
+                if any(k in desc_lower for k in ("extranjero", "abroad", "outside", "internacional", "europa", "ue")):
+                    perfiles["shipping_ue"] = pid_txt
+                elif any(k in desc_lower for k in ("españa", "espana", "nacional", "correos", "seur", "gls", "domestico")):
+                    perfiles["shipping_es"] = pid_txt
             elif ptype.text == "RETURN_POLICY" and not perfiles["return"]:
-                perfiles["return"] = pid.text
+                perfiles["return"] = pid_txt
             elif ptype.text == "PAYMENT" and not perfiles["payment"]:
-                perfiles["payment"] = pid.text
+                perfiles["payment"] = pid_txt
+
+        if not perfiles["shipping_ue"]:
+            perfiles["shipping_ue"] = perfiles["shipping"]
+        if not perfiles["shipping_es"]:
+            perfiles["shipping_es"] = perfiles["shipping"]
+        if len(perfiles["all_shipping"]) == 1:
+            unico_desc = f"{perfiles['all_shipping'][0][1]} {perfiles['all_shipping'][0][2]}".lower()
+            if any(k in unico_desc for k in ("extranjero", "abroad", "outside", "internacional")):
+                perfiles["solo_extranjero"] = True
 
         if perfiles["opted_in"]:
-            print(f"📋 [Agente 3] Políticas comerciales de eBay detectadas: Envío={perfiles['shipping']} | Devolución={perfiles['return']} | Pago={perfiles['payment']}")
+            resumen_env = ", ".join([f"{p[0]} ({p[1]})" for p in perfiles["all_shipping"]]) or str(perfiles["shipping"])
+            print(f"📋 [Agente 3] Políticas comerciales de eBay: Envío=[{resumen_env}] | Devolución={perfiles['return']} | Pago={perfiles['payment']}")
     except Exception as e:
         print(f"Aviso leyendo políticas del vendedor: {e}")
 
@@ -1495,7 +1557,7 @@ Devuelve ÚNICAMENTE este JSON:
     print(f"🧠 [IA Anti-Bloqueo] Nuevo título reescrito: {seo_reescrito['titulo']}")
     return seo_reescrito
 
-def construir_xml_publicacion(producto, seo, cat_id, specifics_xml, fotos_xml, perfiles_vendedor, incluir_mejor_oferta=True, root_tag="AddFixedPriceItemRequest"):
+def construir_xml_publicacion(producto, seo, cat_id, specifics_xml, fotos_xml, perfiles_vendedor, incluir_mejor_oferta=True, root_tag="AddFixedPriceItemRequest", shipping_override_id=None):
     titulo_xml = limpiar_xml(seo["titulo"])
     pais_cod = producto.get("almacen", "ES")
     if pais_cod not in INFO_ALMACENES_UE:
@@ -1507,8 +1569,11 @@ def construir_xml_publicacion(producto, seo, cat_id, specifics_xml, fotos_xml, p
     bloque_politicas = ""
     if perfiles_vendedor and perfiles_vendedor.get("opted_in"):
         partes_perfil = []
-        if perfiles_vendedor.get("shipping"):
-            partes_perfil.append(f"<SellerShippingProfile><ShippingProfileID>{perfiles_vendedor['shipping']}</ShippingProfileID></SellerShippingProfile>")
+        ship_id = shipping_override_id or (
+            perfiles_vendedor.get("shipping_es") if pais_cod == "ES" else perfiles_vendedor.get("shipping_ue")
+        ) or perfiles_vendedor.get("shipping")
+        if ship_id:
+            partes_perfil.append(f"<SellerShippingProfile><ShippingProfileID>{ship_id}</ShippingProfileID></SellerShippingProfile>")
         if perfiles_vendedor.get("return"):
             partes_perfil.append(f"<SellerReturnProfile><ReturnProfileID>{perfiles_vendedor['return']}</ReturnProfileID></SellerReturnProfile>")
         if perfiles_vendedor.get("payment"):
@@ -1609,15 +1674,33 @@ def intentar_subida_en_categorias(producto, seo_actual, candidatos_cat, fotos_xm
             xml_verify = construir_xml_publicacion(producto, seo_actual, cid, specifics_xml, fotos_xml, perfiles, incluir_mejor_oferta=False, root_tag="VerifyAddFixedPriceItemRequest")
             tarifa_ok, error_verify = verificar_tarifa_cero_ebay(xml_verify)
 
+        # Si hay desajuste de ubicación y el vendedor tiene otra política de envío, la prueba automáticamente
+        ship_alt_usado = None
+        if not tarifa_ok and es_error_desajuste_ubicacion(error_verify) and perfiles and len(perfiles.get("all_shipping", [])) > 1:
+            for alt_id, alt_name, _ in perfiles["all_shipping"]:
+                xml_alt = construir_xml_publicacion(producto, seo_actual, cid, specifics_xml, fotos_xml, perfiles, incluir_mejor_oferta=usar_mejor_oferta, root_tag="VerifyAddFixedPriceItemRequest", shipping_override_id=alt_id)
+                ok_alt, err_alt = verificar_tarifa_cero_ebay(xml_alt)
+                if ok_alt:
+                    tarifa_ok = True
+                    error_verify = None
+                    ship_alt_usado = alt_id
+                    print(f"🔄 [Agente 3] Política de envío compatible encontrada: {alt_id} ({alt_name})")
+                    break
+
         if not tarifa_ok:
             ultimo_error = error_verify
             print(f"⚠️ Descartada subcategoría {cid}: {ultimo_error}")
-            if es_error_alta_vendedor(ultimo_error) or es_error_limite_vendedor(ultimo_error) or es_error_politica_texto(ultimo_error):
+            if (
+                es_error_alta_vendedor(ultimo_error)
+                or es_error_limite_vendedor(ultimo_error)
+                or es_error_desajuste_ubicacion(ultimo_error)
+                or es_error_politica_texto(ultimo_error)
+            ):
                 break
             continue
 
         print(f"🚀 [Agente 3] Tarifa 0,00€ confirmada. Publicando en {cid} ({cname})...")
-        xml_pub = construir_xml_publicacion(producto, seo_actual, cid, specifics_xml, fotos_xml, perfiles, incluir_mejor_oferta=usar_mejor_oferta, root_tag="AddFixedPriceItemRequest")
+        xml_pub = construir_xml_publicacion(producto, seo_actual, cid, specifics_xml, fotos_xml, perfiles, incluir_mejor_oferta=usar_mejor_oferta, root_tag="AddFixedPriceItemRequest", shipping_override_id=ship_alt_usado)
         res = ebay_xml_call("AddFixedPriceItem", xml_pub)
 
         match_id = re.search(r"<ItemID>(\d+)</ItemID>", res)
@@ -1626,7 +1709,12 @@ def intentar_subida_en_categorias(producto, seo_actual, candidatos_cat, fotos_xm
 
         ultimo_error = extraer_errores_xml(res)
         print(f"⚠️ Aviso eBay en {cid}: {ultimo_error}")
-        if es_error_alta_vendedor(ultimo_error) or es_error_limite_vendedor(ultimo_error) or es_error_politica_texto(ultimo_error):
+        if (
+            es_error_alta_vendedor(ultimo_error)
+            or es_error_limite_vendedor(ultimo_error)
+            or es_error_desajuste_ubicacion(ultimo_error)
+            or es_error_politica_texto(ultimo_error)
+        ):
             break
 
     return "ERROR_EBAY", ultima_cat, ultimo_error
@@ -1769,7 +1857,7 @@ def agente_5_atencion_clientes():
 # EJECUCIÓN MAESTRA DE LOS 7 AGENTES EUROMOTOR HUB
 # ==============================================================================
 if __name__ == "__main__":
-    print("=== ARRANCANDO EUROMOTOR HUB PRO: CUPO REAL EBAY + EPS + IA ANTI-BLOQUEO ===")
+    print("=== ARRANCANDO EUROMOTOR HUB PRO: EMPAREJAMIENTO POLÍTICA ENVÍO UE + IA ===")
 
     # 1. Vigilancia obligatoria (0,00€): rotación rápida 10d + escudo CJ + pedidos + trackings + mensajes
     skus_activos, titulos_activos, precios_activos, podados, ganadores, cupo_real = agente_6_datos_podar_catalogo()
@@ -1790,14 +1878,18 @@ if __name__ == "__main__":
         print(f"🛑 [Cupo Particular Completo] Ya hay {len(titulos_activos)}/{MAX_ANUNCIOS_ACTIVOS} anuncios activos. Esperando venta o rotación 10d.")
     else:
         perfiles = obtener_politicas_vendedor_ebay()
-        candidatos, resumen_radar = agente_1_cazar_candidatos_motor(skus_activos, titulos_activos, precios_activos, max_candidatos=10)
+        candidatos, resumen_radar = agente_1_cazar_candidatos_motor(skus_activos, titulos_activos, precios_activos, perfiles=perfiles, max_candidatos=12)
 
         publicado_ok = False
         ultimo_error = f"Sin candidato nuevo tras escanear almacenes UE.\n({resumen_radar})"
         detalle_fallo_diag = ""
         fallos_politica_seguidos = 0
+        almacenes_bloqueados_politica = set()
 
         for cand in candidatos:
+            if cand["almacen"] in almacenes_bloqueados_politica:
+                continue
+
             seo, item_id, cat_id, error_ebay, eps_ok = agente_3_publicar_tienda_europa(cand, perfiles, titulos_activos)
             if not error_ebay and item_id != "ERROR_EBAY":
                 agente_2_diseno_multimedia(cand)
@@ -1839,6 +1931,10 @@ if __name__ == "__main__":
                 if es_error_limite_vendedor(ultimo_error):
                     print(f"📊 [Límite Inicial Particular] eBay ha frenado en {len(titulos_activos)} anuncios activos.")
                     break
+                if es_error_desajuste_ubicacion(ultimo_error):
+                    almacenes_bloqueados_politica.add(cand["almacen"])
+                    print(f"🔄 [Salto de Almacén] Almacén {cand['almacen']} omitido (tu política de envío de eBay es para envío desde fuera de España); saltando a almacenes UE...")
+                    continue
                 if es_error_politica_texto(ultimo_error):
                     fallos_politica_seguidos += 1
                     if fallos_politica_seguidos >= 3:
@@ -1864,7 +1960,7 @@ if __name__ == "__main__":
                 extra_diag = f"\n🔎 {detalle_fallo_diag}{info_cupo}" if detalle_fallo_diag else ""
                 enviar_telegram(
                     f"⚠️ AVISO DE EUROMOTOR HUB AL PUBLICAR:\n{ultimo_error}{extra_diag}\n\n"
-                    f"👉 Prueba en ebay.es > Vender desde el navegador si te deja crear 1 borrador manual para confirmar si eBay tiene frenada la cuenta nueva."
+                    f"El bot lo volverá a intentar automáticamente en el próximo ciclo."
                 )
 
     print("=== CICLO EUROMOTOR HUB COMPLETADO ===")
