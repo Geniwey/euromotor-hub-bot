@@ -18,9 +18,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  ejecutar-euromotor:
+  operar_euromotor_hub:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
 
     steps:
       - name: Descargar repositorio
@@ -33,9 +33,7 @@ jobs:
           cache: 'pip'
 
       - name: Instalar dependencias
-        run: |
-          python -m pip install --upgrade pip
-          pip install requests beautifulsoup4 pillow numpy imageio
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
 
       - name: Ejecutar EuroMotor Hub Pro (7 Agentes)
         env:
