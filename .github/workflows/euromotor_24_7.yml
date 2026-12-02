@@ -1,44 +1,60 @@
-name: EuroMotor Hub Pro - Modo Francotirador eBay UE
+name: EuroMotor Hub 24/7 Pro
 
 on:
-  workflow_dispatch:
   schedule:
-    - cron: '17 8 * * *'   # ~09:17h España (fuera de saturación :00)
-    - cron: '23 14 * * *'  # ~15:23h España (fuera de saturación :00)
-    - cron: '37 19 * * *'  # ~20:37h España (fuera de saturación :00)
+    # 07:41 hora España (invierno UTC+1) / 08:41 (verano UTC+2) - Valle madrugada sin cola
+    - cron: '41 6 * * *'
+    # 13:38 hora España (invierno UTC+1) / 14:38 (verano UTC+2) - Valle mediodía
+    - cron: '38 12 * * *'
+    # 20:47 hora España (invierno UTC+1) / 21:47 (verano UTC+2) - Valle noche
+    - cron: '47 19 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: euromotor-hub-runner
+  cancel-in-progress: false
 
 jobs:
-  operar_euromotor_hub:
+  ejecutar-euromotor:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+
     steps:
-      - name: Descargar código del repositorio
+      - name: Descargar repositorio
         uses: actions/checkout@v4
 
       - name: Configurar Python 3.11
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+          cache: 'pip'
 
       - name: Instalar dependencias
-        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests beautifulsoup4 pillow numpy imageio
 
-      - name: Ejecutar los 7 Agentes EuroMotor Hub
+      - name: Ejecutar EuroMotor Hub Pro (7 Agentes)
         env:
+          CJ_TOKEN: ${{ secrets.CJ_TOKEN }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           EBAY_APP_ID: ${{ secrets.EBAY_APP_ID }}
           EBAY_DEV_ID: ${{ secrets.EBAY_DEV_ID }}
           EBAY_CERT_ID: ${{ secrets.EBAY_CERT_ID }}
           EBAY_REFRESH_TOKEN: ${{ secrets.EBAY_REFRESH_TOKEN }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          CJ_TOKEN: ${{ secrets.CJ_TOKEN }}
-          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          EBAY_TOKEN: ${{ secrets.EBAY_TOKEN }}
         run: python euromotor_ia.py
 
-      - name: Guardar pack de 10 anuncios y vídeo MP4
+      - name: Guardar anuncios, Reel MP4 y CSV Canva
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pack-euromotor-${{ github.run_number }}
+          name: anuncios-euromotor-${{ github.run_number }}
           path: anuncios_generados/
           if-no-files-found: ignore
+          retention-days: 7
