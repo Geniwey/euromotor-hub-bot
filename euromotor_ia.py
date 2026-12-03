@@ -55,11 +55,12 @@ MARGEN_PROPORCIONAL_COSTE = 0.24  # 24% mínimo sobre coste total CJ+envío
 PRECIO_MAXIMO_IDEAL = 27.95       # Rango dulce de compra impulsiva en accesorios de coche/moto
 PRECIO_MAXIMO_FLEXIBLE = 49.00    # Techo máximo mantenido en 49,00€
 
-# Almacenes UE seguros (DE excluida por normativa de envases LUCID)
-ALMACENES_UE_FUERA_ES = ["PL", "FR", "IT", "CZ", "NL", "BE"]
-ALMACENES_UE_PERMITIDOS = ["ES", "PL", "FR", "IT", "CZ", "NL", "BE"]
+# Almacenes UE activos para envío a España (DE incluido: mayor stock motor UE en CJ)
+ALMACENES_UE_FUERA_ES = ["DE", "PL", "FR", "IT", "CZ", "NL", "BE"]
+ALMACENES_UE_PERMITIDOS = ["ES", "DE", "PL", "FR", "IT", "CZ", "NL", "BE"]
 INFO_ALMACENES_UE = {
     "ES": {"nombre": "España", "ubicacion": "Barcelona, España", "cp": "08001", "dispatch": 2},
+    "DE": {"nombre": "Alemania", "ubicacion": "Berlín, Alemania", "cp": None, "dispatch": 3},
     "FR": {"nombre": "Francia", "ubicacion": "París, Francia", "cp": None, "dispatch": 3},
     "PL": {"nombre": "Polonia", "ubicacion": "Varsovia, Polonia", "cp": None, "dispatch": 3},
     "IT": {"nombre": "Italia", "ubicacion": "Milán, Italia", "cp": None, "dispatch": 3},
@@ -76,61 +77,45 @@ PALABRAS_ANCLA_VEHICULO = {
     "biker", "motocross", "atv", "utv"
 }
 
-# Piezas específicas exclusivas de coche/moto
+# Piezas y accesorios específicos de coche/moto
 PALABRAS_PIEZA_MOTOR = {
     "dashboard", "windshield", "windscreen", "sunvisor", "sunshade", "sunshades",
     "trunk", "backseat", "headrest", "armrest", "steering", "shifter", "handbrake",
     "tire", "tires", "tyre", "tyres", "hubcap", "valve",
     "bumper", "fender", "mudguard", "mudflap", "spoiler", "grille", "rearview", "blindspot",
-    "wiper", "wipers", "detailing",
+    "wiper", "wipers", "detailing", "dashcam", "obd", "obd2", "tpms",
     "saddlebag", "saddlebags", "handlebar", "handlebars", "kickstand", "fairing", "footpeg", "footpegs",
     "towing", "hitch", "cupholder", "weatherstrip", "seatbelt", "fob",
     "glovebox", "taillight", "headlight"
 }
 
-# Contenedores/fundas genéricos: si aparece cualquiera de estas palabras, el título
-# DEBE incluir obligatoriamente una ancla de vehículo o pieza de motor (adiós Efecto Caja).
-PALABRAS_CONTENEDOR_GENERICO = {
-    "box", "boxes", "crate", "crates", "bin", "bins", "basket", "baskets",
-    "container", "containers", "organizer", "organizers", "organiser", "organisers",
-    "bag", "bags", "pouch", "pouches", "case", "cases", "holder", "holders",
-    "rack", "racks", "stand", "stands", "hook", "hooks", "mat", "mats",
-    "cover", "covers", "pad", "pads", "tray", "trays", "drawer", "drawers"
-}
-
-# Bloqueo estricto de peligros reales, rastreadores GPS, baterías de litio, piezas críticas, adultos y juguetes
+# Bloqueo estricto solo de artículos ilegales en eBay, adultos, armas, juguetes y marcas registradas
 PALABRAS_PROHIBIDAS_SIEMPRE = {
     "toy", "toys", "doll", "plush", "stuffed", "teddy", "diecast", "miniature", "figurine",
     "condom", "condoms", "condomerie", "erotic", "adult", "sex",
-    "gps", "tracker", "tracking", "locator", "localizador", "rastreador",
-    "lithium", "powerbank", "battery", "batteries", "bateria", "litio",
     "knife", "knives", "blade", "navaja", "cuchillo",
-    "hammer", "breaker", "rompecristales", "escape", "rescue",
     "laser", "medical", "therapy", "supplement", "vitamin", "medico", "terapia",
     "cream", "serum", "perfume", "cbd", "vape", "weapon", "gun",
-    "neodymium", "neodimio", "airbag", "xenon", "hid",
-    "obd", "obd2", "scanner", "diagnostic", "tpms", "inverter",
-    "booster", "starter", "jammer", "inhibidor", "radar", "dashcam", "dvr",
+    "airbag", "jammer", "inhibidor", "radar",
     "lego", "disney", "marvel", "pokemon", "nike", "adidas", "gucci", "rolex", "dyson",
     "aerosol", "inflamable", "peluche", "peluches", "juguete", "juguetes"
 }
 
-# Palabras de habitaciones/hogar/ropa/mascotas domésticas (caza cajas de casa con keyword stuffing "car")
+# Palabras exclusivas de ropa/hogar doméstico (solo se aplican si el producto NO viene de categoría Motor de CJ)
 PALABRAS_HOGAR_ROPA = {
-    "bedroom", "living", "closet", "wardrobe", "cabinet", "bookshelf", "shelves",
+    "bedroom", "closet", "wardrobe", "bookshelf", "shelves",
     "laundry", "clothes", "clothing", "underbed", "pantry", "fridge", "refrigerator",
-    "dining", "dinner", "ceramic", "porcelain", "mattress", "pillowcase", "soap", "dish", "bowl", "mug",
-    "bathroom", "bath", "toilet", "shower", "polyresin", "bedding", "duvet", "curtain", "curtains",
-    "rug", "rugs", "carpet", "carpets", "sofa", "couch", "stationery", "pencil",
-    "mousepad", "keyboard", "mop", "broom",
-    "kitchen", "baking", "cookware", "snack", "fruit", "egg", "rice", "bread",
+    "dining", "dinner", "ceramic", "porcelain", "mattress", "pillowcase", "soap",
+    "bathroom", "bath", "toilet", "shower", "polyresin", "bedding", "duvet",
+    "sofa", "couch", "stationery", "mousepad", "keyboard",
+    "kitchen", "baking", "cookware", "rice", "bread",
     "jewelry", "jewellery", "necklace", "bracelet", "makeup", "lipstick",
-    "shoe", "shoes", "sneakers", "dress", "shirt", "tshirt", "pants", "jeans", "hat",
-    "baby", "toddler", "hamster", "litter", "aquarium", "flower", "vase", "candle", "wedding",
-    "dormitorio", "salon", "cocina", "armario", "escritorio", "zapato", "zapatos", "bano"
+    "shoe", "shoes", "sneakers", "dress", "shirt", "tshirt", "pants", "jeans",
+    "toddler", "hamster", "litter", "aquarium", "flower", "vase", "wedding",
+    "dormitorio", "cocina", "armario", "escritorio", "zapato", "zapatos", "bano"
 }
 
-# Arquetipos funcionales estrictos (cada combinación requiere contexto inequívoco de vehículo)
+# Arquetipos funcionales estrictos (evita repetir el mismo accesorio)
 REGLAS_ARQUETIPOS_MOTOR = [
     ("PARABRISAS_NIEVE", [("windshield", "snow"), ("windshield", "ice"), ("windscreen", "snow"), ("parabrisas", "hielo"), ("parabrisas", "nieve"), ("luna", "heladas")]),
     ("PARASOL_COCHE", [("sunshade",), ("parasol",), ("parasoles",), ("windshield", "sun"), ("windscreen", "sun"), ("car", "sun", "visor")]),
@@ -153,7 +138,7 @@ REGLAS_ARQUETIPOS_MOTOR = [
     ("TAPONES_VALVULA", [("valve", "cap"), ("valve", "caps"), ("tire", "valve"), ("tapones", "valvula"), ("tapon", "valvula")]),
     ("PORTAVASOS_COCHE", [("car", "cup", "holder"), ("cupholder",), ("car", "drink", "holder"), ("portavasos",)]),
     ("PAPELERA_COCHE", [("car", "trash"), ("car", "garbage"), ("trash", "bin", "car"), ("papelera", "coche"), ("basura", "coche")]),
-    ("KIT_LIMPIEZA_DETAILING", [("car", "cleaning"), ("car", "wash"), ("car", "wash", "mitt"), ("detailing",), ("cepillo", "coche"), ("guante", "lavado")]),
+    ("KIT_LIMPIEZA_DETAILING", [("car", "cleaning"), ("car", "wash"), ("car", "wash", "mitt"), ("detailing",), ("cepillo", "coche"), ("guante", "lavado"), ("mopa", "coche")]),
     ("BAYETA_MICROFIBRA_COCHE", [("microfiber", "car"), ("car", "drying", "towel"), ("car", "towel"), ("bayeta", "coche"), ("gamuza", "coche")]),
     ("ESCOBILLAS_LIMPIAPARABRISAS", [("wiper",), ("wipers",), ("escobilla",), ("escobillas",), ("limpiaparabrisas",)]),
     ("ALFOMBRILLA_SALPICADERO", [("dashboard", "mat"), ("car", "anti", "slip", "mat"), ("dashboard", "nonslip"), ("alfombrilla", "salpicadero"), ("antideslizante", "salpicadero")]),
@@ -168,6 +153,9 @@ REGLAS_ARQUETIPOS_MOTOR = [
     ("ALMOHADILLA_CINTURON", [("seatbelt", "pad"), ("seatbelt", "cover"), ("seatbelt", "cushion"), ("almohadilla", "cinturon"), ("protector", "cinturon")]),
     ("CLIPS_CABLE_COCHE", [("cable", "clip", "car"), ("wire", "holder", "car"), ("organizer", "clip", "car"), ("clip", "cable")]),
     ("CUBIERTA_PALANCA_CAMBIOS", [("shift", "knob", "cover"), ("gear", "shift", "cover"), ("handbrake", "cover"), ("funda", "palanca"), ("funda", "cambio")]),
+    ("CARGADOR_USB_COCHE", [("car", "charger"), ("cigarette", "lighter", "usb"), ("cargador", "coche"), ("cargador", "mechero")]),
+    ("ASPIRADORA_COCHE", [("car", "vacuum"), ("aspiradora", "coche"), ("aspirador", "coche")]),
+    ("ALFOMBRILLAS_SUELO_COCHE", [("car", "floor", "mat"), ("car", "carpet"), ("alfombrilla", "suelo"), ("alfombrillas", "coche")]),
 ]
 
 def normalizar_texto_sin_tildes(texto):
@@ -227,7 +215,7 @@ def es_producto_repetido(titulo_candidato, lista_titulos_existentes):
         if palabras_cand and palabras_ex:
             comunes_lex = palabras_cand.intersection(palabras_ex)
             ratio = len(comunes_lex) / min(len(palabras_cand), len(palabras_ex))
-            if len(comunes_lex) >= 3 and ratio >= 0.65:
+            if len(comunes_lex) >= 3 and ratio >= 0.70:
                 return True
 
     return False
@@ -1094,7 +1082,7 @@ def agente_4_pedidos_y_tracking_automatico():
     return pedidos_tramitados, trackings_subidos
 
 # ==============================================================================
-# AGENTE 1 (CAZADOR DE MOTOR UE): Categorías oficiales CJ + Candado Anti-Cajas
+# AGENTE 1 (CAZADOR DE MOTOR UE): Categorías oficiales CJ + Almacenes UE incl. DE
 # ==============================================================================
 def obtener_categorias_cj_motor():
     res = cj_request_seguro("GET", "https://developers.cjdropshipping.com/api2.0/v1/product/getCategory", reintentos=1)
@@ -1156,43 +1144,26 @@ def es_categoria_oficial_motor(cat_cj):
     return any(ok in c for ok in ("automobile", "motorcycle", "automotive", "car ", "cars", "auto ", "vehicle", "scooter"))
 
 def evaluar_filtro_motor_ue(titulo_en, categoria_cj=""):
-    """Filtra accesorios de coche/moto con precisión quirúrgica y bloquea GPS y Efecto Caja."""
+    """Filtra accesorios de coche/moto sin descartar productos reales por falsos positivos."""
     titulo_norm = normalizar_texto_sin_tildes(titulo_en)
     palabras_titulo = set(re.findall(r"[a-z0-9]+", titulo_norm))
 
-    # 1. Bloqueo de seguridad / GPS / prohibidos reales
     if "helmet" in palabras_titulo or "helmets" in palabras_titulo:
-        accesorios_casco = {"lock", "net", "bag", "holder", "rack", "strap", "hook", "liner", "pad"}
+        accesorios_casco = {"lock", "net", "bag", "holder", "rack", "strap", "hook", "liner", "pad", "visor"}
         if len(palabras_titulo.intersection(accesorios_casco)) == 0:
             return False, "veto_seguridad"
 
     if len(palabras_titulo.intersection(PALABRAS_PROHIBIDAS_SIEMPRE)) > 0:
         return False, "veto_seguridad"
 
-    if "brake" in palabras_titulo and "handbrake" not in palabras_titulo:
-        if len(palabras_titulo.intersection({"pad", "pads", "disc", "discs", "rotor", "caliper", "line"})) > 0:
-            return False, "veto_seguridad"
-
-    # 2. Bloqueo de artículos domésticos/ropa que meten "car" al final por relleno
-    if len(palabras_titulo.intersection(PALABRAS_HOGAR_ROPA)) > 0:
-        return False, "hogar_ropa"
-
+    cat_es_motor = es_categoria_oficial_motor(categoria_cj)
     tiene_ancla_vehiculo = len(palabras_titulo.intersection(PALABRAS_ANCLA_VEHICULO)) > 0
     tiene_pieza_motor = len(palabras_titulo.intersection(PALABRAS_PIEZA_MOTOR)) > 0
     tiene_arquetipo = len(extraer_arquetipos_motor(titulo_en)) > 0
-    es_contenedor_generico = len(palabras_titulo.intersection(PALABRAS_CONTENEDOR_GENERICO)) > 0
 
-    # 3. Candado anti-cajas genéricas: cualquier caja, cesta, bolsa, funda o soporte
-    # debe mencionar explícitamente coche, moto o pieza de vehículo en el propio título.
-    if es_contenedor_generico and not (tiene_ancla_vehiculo or tiene_pieza_motor or tiene_arquetipo):
-        return False, "caja_o_contenedor_generico"
+    if not cat_es_motor and len(palabras_titulo.intersection(PALABRAS_HOGAR_ROPA)) > 0:
+        return False, "hogar_ropa"
 
-    if len(palabras_titulo.intersection({"box", "boxes", "crate", "crates", "bin", "bins", "basket", "baskets", "container", "containers"})) > 0:
-        anclas_maletero = {"trunk", "boot", "backseat", "armrest", "console", "glove", "glovebox", "car", "auto", "vehicle", "motorcycle", "moto"}
-        if len(palabras_titulo.intersection(anclas_maletero)) == 0 or len(palabras_titulo.intersection({"stackable", "picnic", "home", "household", "books", "food"})) > 0:
-            return False, "caja_o_contenedor_generico"
-
-    cat_es_motor = es_categoria_oficial_motor(categoria_cj)
     if not (cat_es_motor or tiene_ancla_vehiculo or tiene_pieza_motor or tiene_arquetipo):
         return False, "sin_ancla_motor"
 
@@ -1370,11 +1341,13 @@ def agente_1_cazar_candidatos_motor(
 
     keywords_motor_nucleo = [
         "car", "motorcycle", "auto", "scooter",
-        "trunk organizer", "seat cover", "phone holder", "sunshade",
+        "trunk", "seat cover", "phone holder", "sunshade",
         "valve cap", "key cover", "microfiber", "saddlebag",
-        "car brush", "car hook", "seat gap", "blind spot mirror",
+        "car brush", "car hook", "seat gap", "blind spot",
         "steering wheel", "car mat", "armrest", "wiper",
-        "motorcycle gloves", "handlebar", "kickstand", "car trash"
+        "motorcycle gloves", "handlebar", "kickstand", "car trash",
+        "car charger", "car led", "car light", "car mirror",
+        "car vacuum", "car cushion", "car bag", "car repair"
     ]
     random.shuffle(keywords_motor_nucleo)
 
@@ -1417,7 +1390,7 @@ def agente_1_cazar_candidatos_motor(
 
             ok_motor, motivo_filtro = evaluar_filtro_motor_ue(titulo_en, cat_cj)
             if not ok_motor:
-                if motivo_filtro in ("sin_ancla_motor", "caja_o_contenedor_generico"):
+                if motivo_filtro == "sin_ancla_motor":
                     stats["sin_motor"] += 1
                 else:
                     stats["veto_seg"] += 1
@@ -1538,7 +1511,7 @@ def agente_1_cazar_candidatos_motor(
         for cid_cj in cat_ids_motor:
             if len(candidatos_ideales) >= max_candidatos:
                 break
-            for pag_cat in (1, 2):
+            for pag_cat in (1, 2, 3):
                 stats["consultas_cj"] += 1
                 lote_cat, _ = consultar_catalogo_cj_ue(pais, kw="", pagina=pag_cat, cat_id=cid_cj)
                 if not lote_cat:
@@ -1547,7 +1520,7 @@ def agente_1_cazar_candidatos_motor(
                 if len(lote_cat) < 100:
                     break
 
-    # Fase 2: Búsqueda directa por 24 términos núcleo de coche y moto
+    # Fase 2: Búsqueda directa por 32 términos núcleo de coche y moto
     for pais in almacenes_con_stock:
         if len(candidatos_ideales) >= max_candidatos:
             break
@@ -1559,11 +1532,11 @@ def agente_1_cazar_candidatos_motor(
             if lote_kw:
                 procesar_lote_productos(pais, lote_kw)
 
-    # Fase 3: Barrido de inventario general del almacén (p.1 a p.6) para cazar accesorios sueltos
+    # Fase 3: Barrido de inventario general del almacén (p.1 a p.8) para cazar accesorios sueltos
     for pais in almacenes_con_stock:
         if len(candidatos_ideales) >= max_candidatos:
             break
-        for pag in (1, 2, 3, 4, 5, 6):
+        for pag in range(1, 9):
             if len(candidatos_ideales) >= max_candidatos:
                 break
             if pag == 1 and pais in lotes_iniciales:
@@ -1800,11 +1773,10 @@ def limpiar_texto_politica_ebay(texto):
         "gratis", "free", "regalo", "gift", "oferta", "descuento", "barato", "100%",
         "garantia", "garantía", "garantizado", "warranty", "reembolso", "original",
         "oem", "genuine", "homologado", "homologada", "certificado", "certificada",
-        "militar", "tactico", "táctico", "policia", "policía", "emergencia", "rescate",
-        "neodimio", "litio", "bateria", "batería", "laser", "láser", "gps", "rastreador",
-        "xenon", "xenón", "radar", "inhibidor", "airbag", "hebilla", "rompecristales",
-        "navaja", "cuchillo", "medico", "médico", "terapeutico", "terapéutico", "masaje",
-        "bebe", "bebé", "infantil", "dropshipping", "ebay", "amazon", "aliexpress", "paypal", "whatsapp",
+        "militar", "tactico", "táctico", "policia", "policía",
+        "laser", "láser", "radar", "inhibidor", "airbag",
+        "navaja", "cuchillo", "medico", "médico", "terapeutico", "terapéutico",
+        "dropshipping", "ebay", "amazon", "aliexpress", "paypal", "whatsapp",
         "iphone", "samsung", "apple", "xiaomi", "magsafe", "bmw", "audi", "mercedes", "benz",
         "volkswagen", "vw", "ford", "toyota", "honda", "yamaha", "kawasaki", "ducati",
         "suzuki", "ktm", "vespa", "piaggio", "peugeot", "renault", "cupra", "citroen",
@@ -2041,7 +2013,7 @@ DIAGNOSTICA Y REPARA SEGÚN EL ERROR:
 1. Si eBay pide un atributo obligatorio en ItemSpecifics (ej. 'Ubicación en el vehículo', 'Tipo', 'Material', 'Color', 'Marca compatible', 'País/Región de fabricación', etc.), AÑÁDELO en "specifics" con un valor válido en español (ej. 'Interior', 'Universal', 'No aplicable', 'Sin marca', 'Negro', 'Plástico ABS').
 2. Si eBay rechaza el valor de algún atributo actual, CORRÍGELO por un valor neutro estándar.
 3. Si eBay dice que la categoría no es válida, no es hoja o cobra tarifa, propón una nueva "query_categoria" de 2 palabras en español distinta a "{seo_actual.get('query_categoria')}".
-4. Si eBay marca Error 240, palabras prohibidas o infracción de políticas, reescribe el título y los textos usando SOLO vocabulario cotidiano, descriptivo y neutro en español (sin marcas, sin términos técnicos/eléctricos/médicos/infantiles/seguridad/promocionales) y pon "simplificar_html": true.
+4. Si eBay marca Error 240, palabras prohibidas o infracción de políticas, reescribe el título y los textos usando SOLO vocabulario cotidiano, descriptivo y neutro en español (sin marcas, sin términos promocionales ni enlaces) y pon "simplificar_html": true.
 5. Si el error menciona tiempo de manipulación (DispatchTimeMax), sugiere "dispatch_time": 3 (o 2).
 
 Devuelve ÚNICAMENTE este JSON válido:
@@ -2308,7 +2280,7 @@ def agente_3_publicar_tienda_europa(producto, perfiles, titulos_activos=None):
     activos_resumen = "\n".join([f"- {t}" for t in (titulos_activos or [])[:25]]) or "Ninguno"
 
     seo_raw = llamar_groq(
-        "Eres el Director de Producto y Copywriter Senior de EuroMotor Hub en eBay España, una tienda especializada EXCLUSIVAMENTE en accesorios, equipamiento y cuidado de coches, motos y scooters. Prohibido aprobar rastreadores GPS, cajas plegables genéricas de hogar, cestas o bolsas multiusos que no hayan sido fabricadas específicamente para coche o moto. Prohibido usar marcas registradas (BMW, Audi, Yamaha, Apple, iPhone, Samsung, MagSafe, etc.), palabras promocionales ('gratis', 'oferta', '100%', 'garantia', 'original', 'OEM', 'homologado'), palabras sensibles ('litio', 'batería', 'láser', 'gps', 'rastreador', 'emergencia', 'seguridad', 'militar') o URLs. Devuelve únicamente JSON válido.",
+        "Eres el Director de Producto y Copywriter Senior de EuroMotor Hub en eBay España, una tienda especializada en accesorios, equipamiento, iluminación, electrónica y cuidado de coches, motos, furgonetas y scooters. Aprueba cualquier accesorio o herramienta útil para vehículo (organizadores, soportes, luces LED, cargadores, fundas, limpieza, herramientas de coche/moto, alfombrillas, retrovisores, etc.) y descarta solo ropa, juguetes, cosmética o menaje doméstico sin relación con vehículos. Prohibido usar marcas registradas (BMW, Audi, Yamaha, Apple, iPhone, Samsung, MagSafe, etc.), palabras promocionales ('gratis', 'oferta', '100%', 'garantia', 'original', 'OEM', 'homologado') o URLs. Devuelve únicamente JSON válido.",
         f"""Analiza este producto y redacta una ficha comercial muy cuidada, persuasiva y detallada para conductores o motoristas en eBay España.
 
 Producto del proveedor: {producto['titulo_en']}
@@ -2319,10 +2291,7 @@ Títulos de referencia en eBay España:
 Anuncios YA ACTIVOS en nuestra tienda (no elijas productos repetidos ni títulos iguales):
 {activos_resumen}
 
-PASO 1 (FILTRO ESTRICTO DE TIENDA): Pon "es_accesorio_motor": false si el producto es:
-- Un rastreador GPS, localizador, caja plegable genérica, caja de almacenaje doméstico, cesta o bolsa multiusos que no esté diseñada específicamente para coche o moto.
-- Ropa, calzado, decoración, menaje de cocina, papelería, bricolaje general o juguete.
-Solo pon "es_accesorio_motor": true si es un accesorio, pieza o equipamiento específico de coche, moto o scooter.
+PASO 1 (FILTRO DE TIENDA): Pon "es_accesorio_motor": false SOLO si el producto es ropa, calzado, cosmética, menaje de cocina, decoración doméstica o un juguete sin uso real en vehículos. Si es un accesorio, luz, herramienta, soporte, organizador o equipamiento para coche, moto, camper o scooter, pon "es_accesorio_motor": true.
 
 PASO 2 (REDACCIÓN COMERCIAL RICA Y SEGURA): Si es de motor ("es_accesorio_motor": true), redacta textos completos, claros y convincentes en español neutro sin marcas ni palabras prohibidas:
 - "titulo": título SEO natural de 52 a 72 caracteres indicando función exacta del accesorio, compatibilidad universal y color/material (distinto a los ya activos).
@@ -2365,7 +2334,7 @@ Devuelve este JSON exacto:
     seo = normalizar_seo_listing(seo_raw, producto, texto_limpio)
 
     if not seo.get("es_accesorio_motor", True):
-        print(f"🚫 [Aduana IA Nicho] Descartado por no ser 100% accesorio de coche/moto: {producto['titulo_en'][:45]}")
+        print(f"🚫 [Aduana IA Nicho] Descartado por no ser accesorio de coche/moto: {producto['titulo_en'][:45]}")
         return seo, "ERROR_EBAY", "0", "Descartado por filtro de nicho EuroMotor (no es accesorio de coche/moto).", False, False
 
     print(f"📝 [Agente 3] Título SEO generado: {seo['titulo']}")
@@ -2473,7 +2442,7 @@ def agente_5_atencion_clientes():
                 pregunta = msg.find(".//eb:Body", ns).text
 
                 borrador = llamar_groq(
-                    "Eres soporte de EuroMotor Hub en eBay España. Sé amable, claro y directo. Enviamos desde nuestros almacenes de la Unión Europea (Polonia, Francia, Italia, República Checa, Bélgica, Países Bajos o España) con seguimiento en 3-7 días laborables y 30 días de devolución.",
+                    "Eres soporte de EuroMotor Hub en eBay España. Sé amable, claro y directo. Enviamos desde nuestros almacenes de la Unión Europea (Alemania, Polonia, Francia, Italia, República Checa, Bélgica, Países Bajos o España) con seguimiento en 3-7 días laborables y 30 días de devolución.",
                     f"El comprador '{sender}' pregunta: '{pregunta}'. Redacta la respuesta lista para enviar:",
                     json_mode=False
                 )
@@ -2671,7 +2640,10 @@ if __name__ == "__main__":
 
         if publicados_total == 0:
             if not ultimo_error:
-                ultimo_error = f"Sin candidato nuevo de motor compatible tras escanear categorías UE.\n({resumen_radar})"
+                ultimo_error = (
+                    f"CJ Dropshipping no tiene ahora mismo más artículos de motor nuevos en stock en almacenes UE "
+                    f"(tienes {len(titulos_activos)}/{MAX_ANUNCIOS_ACTIVOS} activos).\n({resumen_radar})"
+                )
             if es_error_alta_vendedor(ultimo_error):
                 enviar_telegram(
                     "🔐 COMPLETA TU ALTA DE VENDEDOR EN EBAY.ES\n\n"
