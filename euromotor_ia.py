@@ -26,6 +26,8 @@ MAX_ANUNCIOS_ACTIVOS = 25         # Techo simultáneo (con rotación 10d usa ~90
 STOCK_POR_ANUNCIO = 1             # 1 ud. por anuncio: maximiza el límite de unidades de cuentas nuevas
 DIAS_PODA_SIN_VENTAS = 10         # Rotación rápida: si en 10 días no vende, libera hueco y mete otro producto
 MAX_RONDAS_REPARACION_IA = 3      # Intentos quirúrgicos de Groq por producto si eBay devuelve algún error
+OBJETIVO_CANDIDATOS_IDEALES = 6   # Corta el radar en cuanto tiene 6 productos top con demanda en eBay ES
+MAX_CONSULTAS_CJ_POR_RONDA = 32   # Tope de peticiones de catálogo a CJ para que el ciclo dure ~3 min
 
 # ==============================================================================
 # CONFIGURACIÓN Y CREDENCIALES DESDE GITHUB SECRETS
@@ -344,8 +346,12 @@ def obtener_token_ebay_vivo():
     return EBAY_STATIC_TOKEN
 
 EBAY_ACTIVE_TOKEN = obtener_token_ebay_vivo()
+_EBAY_PUBLIC_TOKEN_CACHE = None
 
 def obtener_token_publico_ebay():
+    global _EBAY_PUBLIC_TOKEN_CACHE
+    if _EBAY_PUBLIC_TOKEN_CACHE:
+        return _EBAY_PUBLIC_TOKEN_CACHE
     if EBAY_APP_ID and EBAY_CERT_ID:
         try:
             credenciales = f"{EBAY_APP_ID}:{EBAY_CERT_ID}"
@@ -357,10 +363,12 @@ def obtener_token_publico_ebay():
             data = {"grant_type": "client_credentials", "scope": "https://api.ebay.com/oauth/api_scope"}
             res = requests.post(EBAY_OAUTH_URL, headers=headers, data=data, timeout=15)
             if res.status_code == 200 and res.json().get("access_token"):
-                return res.json()["access_token"]
+                _EBAY_PUBLIC_TOKEN_CACHE = res.json()["access_token"]
+                return _EBAY_PUBLIC_TOKEN_CACHE
         except Exception:
             pass
-    return EBAY_ACTIVE_TOKEN
+    _EBAY_PUBLIC_TOKEN_CACHE = EBAY_ACTIVE_TOKEN
+    return _EBAY_PUBLIC_TOKEN_CACHE
 
 def obtener_modelos_groq_activos():
     preferidos = [
@@ -399,7 +407,7 @@ def obtener_access_token_cj():
     try:
         url = "https://developers.cjdropshipping.com/api2.0/v1/authentication/getAccessToken"
         res = requests.post(url, json={"apiKey": CJ_TOKEN}, timeout=15).json()
-        time.sleep(1.1)
+        time.sleep(1.05)
         if res.get("result") and res.get("data", {}).get("accessToken"):
             print("🔑 [CJ Dropshipping] Access Token obtenido correctamente.")
             return res["data"]["accessToken"]
@@ -414,7 +422,7 @@ def cj_request_seguro(method, url, json_body=None, reintentos=2):
     headers = {"CJ-Access-Token": CJ_ACCESS_TOKEN, "Content-Type": "application/json"}
     for intento in range(reintentos + 1):
         try:
-            time.sleep(1.05 if intento == 0 else 1.90)
+            time.sleep(1.02 if intento == 0 else 1.80)
             if method == "GET":
                 resp = requests.get(url, headers=headers, timeout=18)
             else:
@@ -438,11 +446,11 @@ def llamar_groq(system_prompt, user_prompt, json_mode=True, temperatura=0.22):
     headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
     instruccion_extra = "\nResponde ÚNICAMENTE con un objeto JSON válido, sin texto adicional ni bloques markdown." if json_mode else ""
 
-    for modelo in GROQ_MODELOS_ACTIVOS[:4]:
+    for modelo in GROQ_MODELOS_ACTIVOS[:3]:
         payload = {
             "model": modelo,
             "temperature": temperatura,
-            "max_tokens": 3500,
+            "max_tokens": 3000,
             "messages": [
                 {"role": "system", "content": system_prompt + instruccion_extra},
                 {"role": "user", "content": user_prompt}
@@ -452,7 +460,7 @@ def llamar_groq(system_prompt, user_prompt, json_mode=True, temperatura=0.22):
             payload["response_format"] = {"type": "json_object"}
 
         try:
-            resp = requests.post(url, headers=headers, json=payload, timeout=35)
+            resp = requests.post(url, headers=headers, json=payload, timeout=22)
             res = resp.json()
         except Exception as e:
             print(f"⚠️ Error de red llamando a Groq ({modelo}): {e}")
@@ -586,7 +594,7 @@ def ebay_xml_call(call_name, xml_body):
     else:
         headers["X-EBAY-API-IAF-TOKEN"] = EBAY_ACTIVE_TOKEN
 
-    resp = requests.post(EBAY_XML_URL, headers=headers, data=xml_body.encode("utf-8"), timeout=30)
+    resp = requests.post(EBAY_XML_URL, headers=headers, data=xml_body.encode("utf-8"), timeout=25)
     resp.encoding = "utf-8"
     return resp.text
 
@@ -596,7 +604,7 @@ def subir_fotos_a_ebay_eps(lista_urls):
     ultimo_error_eps = ""
     fallos_seguidos = 0
 
-    for url in lista_urls[:8]:
+    for url in lista_urls[:6]:
         url_limpia = str(url or "").strip()
         if not url_limpia.startswith("http"):
             continue
@@ -709,7 +717,7 @@ def espiar_competencia_ebay_es(query_busqueda):
             f"?q={requests.utils.quote(q_corta)}&limit=10"
             f"&filter=buyingOptions:%7BFIXED_PRICE%7D,itemLocationRegion:EUROPEAN_UNION"
         )
-        res = requests.get(url, headers=headers, timeout=15)
+        res = requests.get(url, headers=headers, timeout=12)
 
         if res.status_code == 200:
             data_json = res.json()
@@ -818,7 +826,7 @@ def calcular_economia_blindada(coste_prod_real, envio_real_ue, mediana_competenc
 def obtener_detalle_variante_cj(pid):
     try:
         url = f"https://developers.cjdropshipping.com/api2.0/v1/product/query?pid={pid}"
-        res = cj_request_seguro("GET", url, reintentos=2)
+        res = cj_request_seguro("GET", url, reintentos=1)
         if not res.get("result"):
             return None, None, 0.0
         data = res.get("data") or {}
@@ -1176,7 +1184,7 @@ def agente_4_pedidos_y_tracking_automatico():
     return pedidos_tramitados, trackings_subidos
 
 # ==============================================================================
-# AGENTE 1 (CAZADOR DE MOTOR UE): Categorías oficiales CJ + Almacenes UE incl. DE
+# AGENTE 1 (CAZADOR DE MOTOR UE): Rápido, top ventas CJ + demanda real EBAY_ES
 # ==============================================================================
 def obtener_categorias_cj_motor():
     res = cj_request_seguro("GET", "https://developers.cjdropshipping.com/api2.0/v1/product/getCategory", reintentos=1)
@@ -1298,7 +1306,7 @@ def extraer_urls_fotos_cj(det_data, prod):
             u = "https://" + u[7:]
         if u.startswith("https://") and u not in limpias:
             limpias.append(u)
-    return limpias[:12]
+    return limpias[:10]
 
 def consultar_catalogo_cj_ue(pais, kw="", pagina=1, cat_id=""):
     productos_normalizados = []
@@ -1423,7 +1431,7 @@ def agente_1_cazar_candidatos_motor(
     perfiles=None,
     paises_probados=None,
     almacenes_excluidos=None,
-    max_candidatos=40
+    max_candidatos=12
 ):
     excluidos = set(almacenes_excluidos or [])
     paises_activos = [p for p in ALMACENES_UE_PERMITIDOS if p not in excluidos]
@@ -1436,7 +1444,7 @@ def agente_1_cazar_candidatos_motor(
         if p in paises_activos and p not in orden_paises:
             orden_paises.append(p)
 
-    print(f"🔍 [Agente 1 - Motor UE] Escaneando almacenes: {', '.join(orden_paises)} (meta: hasta {max_candidatos} candidatos)...")
+    print(f"🔍 [Agente 1 - Motor UE] Escaneando almacenes: {', '.join(orden_paises)} (meta rápida: {OBJETIVO_CANDIDATOS_IDEALES} ideales)...")
     cat_ids_motor = obtener_categorias_cj_motor()
     random.shuffle(cat_ids_motor)
 
@@ -1447,8 +1455,7 @@ def agente_1_cazar_candidatos_motor(
         "car brush", "car hook", "seat gap", "blind spot",
         "steering wheel", "car mat", "armrest", "wiper",
         "motorcycle gloves", "handlebar", "kickstand", "car trash",
-        "car charger", "car led", "car light", "car mirror",
-        "car vacuum", "car cushion", "car bag", "car repair"
+        "car charger", "car led", "car light", "car mirror"
     ]
     random.shuffle(keywords_motor_nucleo)
 
@@ -1470,8 +1477,12 @@ def agente_1_cazar_candidatos_motor(
     }
     muestras_vetadas = []
 
-    def total_acumulados():
-        return len(candidatos_ideales) + len(candidatos_viables)
+    def radar_listo():
+        return (
+            len(candidatos_ideales) >= OBJETIVO_CANDIDATOS_IDEALES
+            or (len(candidatos_ideales) + len(candidatos_viables)) >= max_candidatos
+            or stats["consultas_cj"] >= MAX_CONSULTAS_CJ_POR_RONDA
+        )
 
     def procesar_lote_productos(pais, productos_lista):
         def _listed_val(item):
@@ -1483,9 +1494,9 @@ def agente_1_cazar_candidatos_motor(
         productos_ordenados = sorted(productos_lista, key=_listed_val, reverse=True)
 
         for prod in productos_ordenados:
-            if len(candidatos_ideales) >= max_candidatos or total_acumulados() >= max_candidatos + 15:
+            if radar_listo():
                 break
-            if sum(1 for c in candidatos_ideales if c["almacen"] == pais) >= 18:
+            if sum(1 for c in candidatos_ideales if c["almacen"] == pais) >= 4:
                 break
 
             pid = str(prod.get("pid") or "").strip()
@@ -1537,15 +1548,12 @@ def agente_1_cazar_candidatos_motor(
                 continue
 
             envio_es, _ = consultar_envio_real_cj(vid, pais, "ES")
-            envio_fr, _ = consultar_envio_real_cj(vid, pais, "FR")
-            tarifas_validas = [t for t in (envio_es, envio_fr) if t is not None]
-            envio_real_ue = max(tarifas_validas) if tarifas_validas else ENVIO_RESPALDO_CONSERVADOR
-
-            if envio_real_ue > ENVIO_MAXIMO_UE:
+            if envio_es is not None and envio_es > ENVIO_MAXIMO_UE:
                 stats["envio_caro"] += 1
                 continue
 
-            eco_base = calcular_economia_blindada(coste_prod_real, envio_real_ue, None)
+            envio_prev = envio_es if envio_es is not None else ENVIO_RESPALDO_CONSERVADOR
+            eco_base = calcular_economia_blindada(coste_prod_real, envio_prev, None)
             suelo_min_aceptado = 1.15 if coste_prod_real <= 2.20 else 1.70
             if eco_base["precio_minimo"] > PRECIO_MAXIMO_FLEXIBLE or eco_base["beneficio_neto"] < suelo_min_aceptado:
                 stats["margen_bajo"] += 1
@@ -1562,7 +1570,18 @@ def agente_1_cazar_candidatos_motor(
                 stats["caro_vs_ebay"] += 1
                 continue
 
+            envio_fr, _ = consultar_envio_real_cj(vid, pais, "FR")
+            tarifas_validas = [t for t in (envio_es, envio_fr) if t is not None]
+            envio_real_ue = max(tarifas_validas) if tarifas_validas else ENVIO_RESPALDO_CONSERVADOR
+            if envio_real_ue > ENVIO_MAXIMO_UE:
+                stats["envio_caro"] += 1
+                continue
+
             eco = calcular_economia_blindada(coste_prod_real, envio_real_ue, mediana_comp)
+            if eco["precio_minimo"] > PRECIO_MAXIMO_FLEXIBLE or eco["beneficio_neto"] < suelo_min_aceptado:
+                stats["margen_bajo"] += 1
+                continue
+
             ventaja_precio = round((mediana_comp - eco["precio_venta"]), 2) if mediana_comp else 0.0
             etiqueta_gama = "Mini-Accesorio" if eco["precio_venta"] <= 16.95 else ("Normal" if eco["precio_venta"] <= PRECIO_MAXIMO_IDEAL else "Premium <=49€")
 
@@ -1617,12 +1636,14 @@ def agente_1_cazar_candidatos_motor(
 
     # Fase 1 (PRIORITARIA): Categorías oficiales de Automoción y Moto en almacenes activos
     for pais in almacenes_con_stock:
-        if len(candidatos_ideales) >= max_candidatos:
+        if radar_listo():
             break
-        for cid_cj in cat_ids_motor:
-            if len(candidatos_ideales) >= max_candidatos:
+        for cid_cj in cat_ids_motor[:6]:
+            if radar_listo():
                 break
-            for pag_cat in (1, 2, 3):
+            for pag_cat in (1, 2):
+                if radar_listo():
+                    break
                 stats["consultas_cj"] += 1
                 lote_cat, _ = consultar_catalogo_cj_ue(pais, kw="", pagina=pag_cat, cat_id=cid_cj)
                 if not lote_cat:
@@ -1631,24 +1652,24 @@ def agente_1_cazar_candidatos_motor(
                 if len(lote_cat) < 100:
                     break
 
-    # Fase 2: Búsqueda directa por 32 términos núcleo de coche y moto
+    # Fase 2: Búsqueda directa por términos núcleo de coche y moto
     for pais in almacenes_con_stock:
-        if len(candidatos_ideales) >= max_candidatos:
+        if radar_listo():
             break
-        for kw in keywords_motor_nucleo:
-            if len(candidatos_ideales) >= max_candidatos:
+        for kw in keywords_motor_nucleo[:12]:
+            if radar_listo():
                 break
             stats["consultas_cj"] += 1
             lote_kw, _ = consultar_catalogo_cj_ue(pais, kw=kw, pagina=1)
             if lote_kw:
                 procesar_lote_productos(pais, lote_kw)
 
-    # Fase 3: Barrido de inventario general del almacén (p.1 a p.8) para cazar accesorios sueltos
+    # Fase 3: Barrido rápido de inventario general del almacén (p.1 a p.3)
     for pais in almacenes_con_stock:
-        if len(candidatos_ideales) >= max_candidatos:
+        if radar_listo():
             break
-        for pag in range(1, 9):
-            if len(candidatos_ideales) >= max_candidatos:
+        for pag in range(1, 4):
+            if radar_listo():
                 break
             if pag == 1 and pais in lotes_iniciales:
                 lote_pg, total_pg = lotes_iniciales[pais]
@@ -1778,7 +1799,7 @@ def obtener_categorias_hoja_ebay_es(query_es, titulo_es=""):
                 continue
             try:
                 url_tax = f"https://api.ebay.com/commerce/taxonomy/v1/category_tree/186/get_category_suggestions?q={requests.utils.quote(q_clean)}"
-                r = requests.get(url_tax, headers=headers_tax, timeout=15)
+                r = requests.get(url_tax, headers=headers_tax, timeout=12)
                 if r.status_code == 200:
                     data = r.json()
                     for sug in data.get("categorySuggestions", [])[:4]:
@@ -2293,7 +2314,7 @@ def intentar_subida_en_categorias(producto, seo_actual, candidatos_cat, fotos_xm
     ultimo_error = "No se pudo validar categoría a coste 0,00€."
     ultima_cat = candidatos_cat[0][0]
 
-    for cid, cname in candidatos_cat[:5]:
+    for cid, cname in candidatos_cat[:4]:
         ultima_cat = cid
         print(f"🛡️ [Pre-Vuelo eBay] Verificando tarifa 0,00€ y reglas en subcategoría {cid} ({cname})...")
 
@@ -2473,7 +2494,7 @@ Devuelve este JSON exacto:
 
     candidatos_cat = obtener_categorias_hoja_ebay_es(seo["query_categoria"], seo["titulo"])
 
-    fotos_eps, fotos_respaldo, eps_ok = subir_fotos_a_ebay_eps(producto["fotos"][:8])
+    fotos_eps, fotos_respaldo, eps_ok = subir_fotos_a_ebay_eps(producto["fotos"][:6])
     fotos_xml = "".join([f"<PictureURL>{url}</PictureURL>" for url in fotos_eps])
     fotos_respaldo_xml = "".join([f"<PictureURL>{url}</PictureURL>" for url in fotos_respaldo])
 
@@ -2678,6 +2699,7 @@ def ejecutar_intentos_publicacion(
     return publicados_en_ronda, ultimo_error, detalle_fallo_diag, detener_todo
 
 if __name__ == "__main__":
+    t_inicio = time.time()
     print("=== ARRANCANDO EUROMOTOR HUB PRO: 1 ANUNCIO PERFECTO POR CICLO <=49€ ===")
 
     skus_excluidos, titulos_activos, precios_activos, podados, ganadores, cupo_real, paises_probados, ship_profiles_probados = agente_6_datos_podar_catalogo()
@@ -2711,7 +2733,7 @@ if __name__ == "__main__":
             perfiles=perfiles,
             paises_probados=paises_probados,
             almacenes_excluidos=almacenes_bloqueados_politica,
-            max_candidatos=40
+            max_candidatos=12
         )
 
         publicados_total, ultimo_error, detalle_fallo_diag, detener_todo = ejecutar_intentos_publicacion(
@@ -2736,7 +2758,7 @@ if __name__ == "__main__":
                 perfiles=perfiles,
                 paises_probados=paises_probados,
                 almacenes_excluidos=almacenes_bloqueados_politica,
-                max_candidatos=40
+                max_candidatos=10
             )
             resumen_radar = resumen_radar_2
             if candidatos_r2:
@@ -2783,4 +2805,5 @@ if __name__ == "__main__":
                     f"El bot lo volverá a intentar automáticamente en el próximo ciclo."
                 )
 
-    print("=== CICLO EUROMOTOR HUB COMPLETADO ===")
+    duracion = round(time.time() - t_inicio, 1)
+    print(f"=== CICLO EUROMOTOR HUB COMPLETADO EN {duracion}s ===")
