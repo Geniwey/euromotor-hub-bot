@@ -26,8 +26,8 @@ MAX_ANUNCIOS_ACTIVOS = 25         # Techo simultáneo (con rotación 10d usa ~90
 STOCK_POR_ANUNCIO = 1             # 1 ud. por anuncio: maximiza el límite de unidades de cuentas nuevas
 DIAS_PODA_SIN_VENTAS = 10         # Rotación rápida: si en 10 días no vende, libera hueco y mete otro producto
 MAX_RONDAS_REPARACION_IA = 3      # Intentos quirúrgicos de Groq por producto si eBay devuelve algún error
-OBJETIVO_CANDIDATOS_IDEALES = 6   # Corta el radar en cuanto tiene 6 productos top con demanda en eBay ES
-MAX_CONSULTAS_CJ_POR_RONDA = 32   # Tope de peticiones de catálogo a CJ para que el ciclo dure ~3 min
+OBJETIVO_CANDIDATOS_IDEALES = 12  # Busca hasta 12 productos top con demanda en eBay ES antes de elegir el #1
+MAX_CONSULTAS_CJ_POR_RONDA = 140  # Margen amplio para barrer inventario UE, keywords y categorías sin cortes
 
 # ==============================================================================
 # CONFIGURACIÓN Y CREDENCIALES DESDE GITHUB SECRETS
@@ -1184,7 +1184,7 @@ def agente_4_pedidos_y_tracking_automatico():
     return pedidos_tramitados, trackings_subidos
 
 # ==============================================================================
-# AGENTE 1 (CAZADOR DE MOTOR UE): Rápido, top ventas CJ + demanda real EBAY_ES
+# AGENTE 1 (CAZADOR DE MOTOR UE): Inventario UE completo + Keywords + Demanda ES
 # ==============================================================================
 def obtener_categorias_cj_motor():
     res = cj_request_seguro("GET", "https://developers.cjdropshipping.com/api2.0/v1/product/getCategory", reintentos=1)
@@ -1229,7 +1229,7 @@ def obtener_categorias_cj_motor():
 
     recorrer_nodo(res.get("data"))
     todas = []
-    for c in cat_ids_hoja + cat_ids_nivel2:
+    for c in cat_ids_nivel2 + cat_ids_hoja:
         if c and c not in todas:
             todas.append(c)
 
@@ -1431,7 +1431,7 @@ def agente_1_cazar_candidatos_motor(
     perfiles=None,
     paises_probados=None,
     almacenes_excluidos=None,
-    max_candidatos=12
+    max_candidatos=15
 ):
     excluidos = set(almacenes_excluidos or [])
     paises_activos = [p for p in ALMACENES_UE_PERMITIDOS if p not in excluidos]
@@ -1444,18 +1444,17 @@ def agente_1_cazar_candidatos_motor(
         if p in paises_activos and p not in orden_paises:
             orden_paises.append(p)
 
-    print(f"🔍 [Agente 1 - Motor UE] Escaneando almacenes: {', '.join(orden_paises)} (meta rápida: {OBJETIVO_CANDIDATOS_IDEALES} ideales)...")
-    cat_ids_motor = obtener_categorias_cj_motor()
-    random.shuffle(cat_ids_motor)
+    print(f"🔍 [Agente 1 - Motor UE] Escaneando almacenes: {', '.join(orden_paises)} (objetivo: {OBJETIVO_CANDIDATOS_IDEALES} ideales)...")
 
     keywords_motor_nucleo = [
         "car", "motorcycle", "auto", "scooter",
-        "trunk", "seat cover", "phone holder", "sunshade",
-        "valve cap", "key cover", "microfiber", "saddlebag",
-        "car brush", "car hook", "seat gap", "blind spot",
-        "steering wheel", "car mat", "armrest", "wiper",
-        "motorcycle gloves", "handlebar", "kickstand", "car trash",
-        "car charger", "car led", "car light", "car mirror"
+        "trunk", "seat", "phone holder", "sunshade",
+        "valve", "key", "microfiber", "saddlebag",
+        "brush", "hook", "gap", "blind spot",
+        "steering", "mat", "armrest", "wiper",
+        "gloves", "handlebar", "kickstand", "trash",
+        "charger", "led", "light", "mirror",
+        "cushion", "cover"
     ]
     random.shuffle(keywords_motor_nucleo)
 
@@ -1496,7 +1495,7 @@ def agente_1_cazar_candidatos_motor(
         for prod in productos_ordenados:
             if radar_listo():
                 break
-            if sum(1 for c in candidatos_ideales if c["almacen"] == pais) >= 4:
+            if sum(1 for c in candidatos_ideales if c["almacen"] == pais) >= 8:
                 break
 
             pid = str(prod.get("pid") or "").strip()
@@ -1621,54 +1620,24 @@ def agente_1_cazar_candidatos_motor(
                 "gama": etiqueta_gama
             })
 
-    # Comprobar qué almacenes tienen inventario real en CJ
+    # Paso 0: Detectar qué almacenes UE tienen stock real hoy
     almacenes_con_stock = []
     lotes_iniciales = {}
     for pais in orden_paises:
         stats["consultas_cj"] += 1
         lote_p1, total_p1 = consultar_catalogo_cj_ue(pais, kw="", pagina=1)
         if not lote_p1:
-            print(f"⚪ CJ Almacén {pais}: 0 productos en stock (omitido al instante).")
+            print(f"⚪ CJ Almacén {pais}: 0 productos en stock (omitido).")
             continue
         almacenes_con_stock.append(pais)
         lotes_iniciales[pais] = (lote_p1, total_p1)
         print(f"🟢 CJ Almacén {pais}: activo con {total_p1} productos disponibles.")
 
-    # Fase 1 (PRIORITARIA): Categorías oficiales de Automoción y Moto en almacenes activos
+    # Fase 1 (INMEDIATA): Procesar el inventario UE ya descargado + páginas 2 a 5 de cada almacén activo
     for pais in almacenes_con_stock:
         if radar_listo():
             break
-        for cid_cj in cat_ids_motor[:6]:
-            if radar_listo():
-                break
-            for pag_cat in (1, 2):
-                if radar_listo():
-                    break
-                stats["consultas_cj"] += 1
-                lote_cat, _ = consultar_catalogo_cj_ue(pais, kw="", pagina=pag_cat, cat_id=cid_cj)
-                if not lote_cat:
-                    break
-                procesar_lote_productos(pais, lote_cat)
-                if len(lote_cat) < 100:
-                    break
-
-    # Fase 2: Búsqueda directa por términos núcleo de coche y moto
-    for pais in almacenes_con_stock:
-        if radar_listo():
-            break
-        for kw in keywords_motor_nucleo[:12]:
-            if radar_listo():
-                break
-            stats["consultas_cj"] += 1
-            lote_kw, _ = consultar_catalogo_cj_ue(pais, kw=kw, pagina=1)
-            if lote_kw:
-                procesar_lote_productos(pais, lote_kw)
-
-    # Fase 3: Barrido rápido de inventario general del almacén (p.1 a p.3)
-    for pais in almacenes_con_stock:
-        if radar_listo():
-            break
-        for pag in range(1, 4):
+        for pag in range(1, 6):
             if radar_listo():
                 break
             if pag == 1 and pais in lotes_iniciales:
@@ -1682,6 +1651,33 @@ def agente_1_cazar_candidatos_motor(
             procesar_lote_productos(pais, lote_pg)
             if len(lote_pg) < 100:
                 break
+
+    # Fase 2: Búsqueda directa por palabras clave de coche y moto en los almacenes activos
+    for pais in almacenes_con_stock:
+        if radar_listo():
+            break
+        for kw in keywords_motor_nucleo:
+            if radar_listo():
+                break
+            stats["consultas_cj"] += 1
+            lote_kw, _ = consultar_catalogo_cj_ue(pais, kw=kw, pagina=1)
+            if lote_kw:
+                procesar_lote_productos(pais, lote_kw)
+
+    # Fase 3 (RESPALDO PROFUNDO): Categorías oficiales de Automoción y Moto en CJ
+    if not radar_listo():
+        cat_ids_motor = obtener_categorias_cj_motor()
+        random.shuffle(cat_ids_motor)
+        for pais in almacenes_con_stock:
+            if radar_listo():
+                break
+            for cid_cj in cat_ids_motor[:12]:
+                if radar_listo():
+                    break
+                stats["consultas_cj"] += 1
+                lote_cat, _ = consultar_catalogo_cj_ue(pais, kw="", pagina=1, cat_id=cid_cj)
+                if lote_cat:
+                    procesar_lote_productos(pais, lote_cat)
 
     if muestras_vetadas:
         print(f"🧪 [Muestra descartada seguridad/hogar]: {' | '.join(muestras_vetadas)}")
@@ -2733,7 +2729,7 @@ if __name__ == "__main__":
             perfiles=perfiles,
             paises_probados=paises_probados,
             almacenes_excluidos=almacenes_bloqueados_politica,
-            max_candidatos=12
+            max_candidatos=15
         )
 
         publicados_total, ultimo_error, detalle_fallo_diag, detener_todo = ejecutar_intentos_publicacion(
@@ -2758,7 +2754,7 @@ if __name__ == "__main__":
                 perfiles=perfiles,
                 paises_probados=paises_probados,
                 almacenes_excluidos=almacenes_bloqueados_politica,
-                max_candidatos=10
+                max_candidatos=12
             )
             resumen_radar = resumen_radar_2
             if candidatos_r2:
