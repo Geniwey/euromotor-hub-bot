@@ -49,7 +49,7 @@ TARIFA_INSERCION_EBAY = 0.00      # Cuenta Particular: 0,00€ (verificado antes
 TASA_PROMO_EBAY = 0.025           # Colchón de seguridad del 2.5% para margen extra o futuras campañas
 COLCHON_SEGURIDAD_ENVIO = 0.50    # Margen extra ante variaciones de tarifa postal
 ENVIO_RESPALDO_CONSERVADOR = 5.50 # Si CJ no devuelve tarifa exacta, asume 5.50€
-ENVIO_MAXIMO_UE = 11.50           # Techo realista para mensajería UE -> España (evita descartar envíos de 7€-9€)
+ENVIO_MAXIMO_UE = 11.50           # Techo realista para mensajería UE -> España
 BENEFICIO_MINIMO_OBJETIVO = 1.80  # Suelo mínimo estándar (en mini-accesorios baja a 1,20€)
 MARGEN_PROPORCIONAL_COSTE = 0.24  # 24% mínimo sobre coste total CJ+envío
 PRECIO_MAXIMO_IDEAL = 27.95       # Rango dulce de compra impulsiva en accesorios de coche/moto
@@ -76,11 +76,11 @@ PALABRAS_ANCLA_VEHICULO = {
     "biker", "motocross", "atv", "utv"
 }
 
-# Piezas específicas exclusivas de coche/moto (sin palabras ambiguas como "plate", "wheel" o "valve" sueltas)
+# Piezas específicas exclusivas de coche/moto
 PALABRAS_PIEZA_MOTOR = {
     "dashboard", "windshield", "windscreen", "sunvisor", "sunshade", "sunshades",
     "trunk", "backseat", "headrest", "armrest", "steering", "shifter", "handbrake",
-    "tire", "tires", "tyre", "tyres", "hubcap",
+    "tire", "tires", "tyre", "tyres", "hubcap", "valve",
     "bumper", "fender", "mudguard", "mudflap", "spoiler", "grille", "rearview", "blindspot",
     "wiper", "wipers", "detailing",
     "saddlebag", "saddlebags", "handlebar", "handlebars", "kickstand", "fairing", "footpeg", "footpegs",
@@ -88,8 +88,8 @@ PALABRAS_PIEZA_MOTOR = {
     "glovebox", "taillight", "headlight"
 }
 
-# Contenedores/fundas genéricos: si aparece cualquiera de estas palabras, NO basta la categoría de CJ;
-# el título DEBE incluir obligatoriamente una ancla de vehículo o pieza de motor.
+# Contenedores/fundas genéricos: si aparece cualquiera de estas palabras, el título
+# DEBE incluir obligatoriamente una ancla de vehículo o pieza de motor (adiós Efecto Caja).
 PALABRAS_CONTENEDOR_GENERICO = {
     "box", "boxes", "crate", "crates", "bin", "bins", "basket", "baskets",
     "container", "containers", "organizer", "organizers", "organiser", "organisers",
@@ -98,41 +98,34 @@ PALABRAS_CONTENEDOR_GENERICO = {
     "cover", "covers", "pad", "pads", "tray", "trays", "drawer", "drawers"
 }
 
-# Bloqueo estricto de peligros, baterías, piezas críticas de seguridad, adultos y marcas
+# Bloqueo estricto SOLO de peligros reales, baterías de litio, piezas críticas, adultos y juguetes
 PALABRAS_PROHIBIDAS_SIEMPRE = {
-    "toy", "toys", "doll", "rc", "plush", "stuffed", "teddy", "diecast", "miniature", "figurine",
-    "condom", "condoms", "condomerie", "erotic", "adult", "sex", "novelty",
-    "battery", "batteries", "lithium", "powerbank", "knife", "knives", "blade",
-    "hammer", "breaker", "escape", "rescue",
-    "laser", "medical", "therapy", "massage", "massager", "supplement", "vitamin", "cream",
-    "serum", "cosmetic", "perfume", "cbd", "vape", "smoke", "weapon", "gun",
-    "neodymium", "airbag", "brake", "brakes", "xenon", "hid",
+    "toy", "toys", "doll", "plush", "stuffed", "teddy", "diecast", "miniature", "figurine",
+    "condom", "condoms", "condomerie", "erotic", "adult", "sex",
+    "lithium", "powerbank", "knife", "knives", "blade",
+    "hammer", "breaker", "laser", "medical", "therapy", "supplement", "vitamin",
+    "cream", "serum", "perfume", "cbd", "vape", "weapon", "gun",
+    "neodymium", "airbag", "xenon", "hid",
     "obd", "obd2", "scanner", "diagnostic", "tpms", "inverter",
-    "starter", "booster", "transmitter", "gps", "tracker", "radar",
-    "dashcam", "dvr", "radio", "carplay", "exhaust",
-    "lego", "disney", "marvel", "pokemon", "nike", "adidas", "gucci", "rolex", "dyson", "philips",
-    "neodimio", "bateria", "litio", "navaja", "cuchillo", "martillo", "rompecristales",
-    "inhibidor", "rastreador", "freno", "frenos", "medico", "terapia", "masaje",
-    "aerosol", "inflamable", "peluche", "peluches", "juguete", "juguetes"
+    "booster", "jammer", "radar", "dashcam", "dvr", "carplay",
+    "lego", "disney", "marvel", "pokemon", "nike", "adidas", "gucci", "rolex", "dyson",
+    "neodimio", "litio", "navaja", "cuchillo", "martillo", "rompecristales",
+    "inhibidor", "medico", "terapia", "aerosol", "inflamable", "peluche", "peluches", "juguete", "juguetes"
 }
 
-# Palabras de hogar, garaje, ropa, oficina, cocina, equipaje o mascotas (vetadas siempre, aunque hagan keyword stuffing con "car")
+# Palabras de habitaciones/hogar/ropa/mascotas domésticas (para cazar cajas de casa con keyword stuffing "car")
 PALABRAS_HOGAR_ROPA = {
-    "home", "house", "household", "garage", "garden", "yard", "lawn", "patio", "balcony",
-    "bedroom", "living", "closet", "wardrobe", "cabinet", "bookshelf", "shelf", "shelves",
+    "bedroom", "living", "closet", "wardrobe", "cabinet", "bookshelf", "shelves",
     "laundry", "clothes", "clothing", "underbed", "pantry", "fridge", "refrigerator",
-    "dining", "dinner", "ceramic", "porcelain", "mattress", "pillowcase", "soap", "dish", "bowl", "mug", "lunch",
+    "dining", "dinner", "ceramic", "porcelain", "mattress", "pillowcase", "soap", "dish", "bowl", "mug",
     "bathroom", "bath", "toilet", "shower", "polyresin", "bedding", "duvet", "curtain", "curtains",
-    "rug", "rugs", "carpet", "carpets", "sofa", "couch", "chair", "office", "desk", "stationery", "pencil", "pen",
-    "mouse", "mousepad", "keyboard", "laptop", "vacuum", "mop", "broom",
-    "kitchen", "baking", "cookware", "food", "snack", "fruit", "egg", "rice", "bread",
-    "jewelry", "jewellery", "necklace", "bracelet", "watch", "glasses", "sunglasses",
-    "makeup", "lipstick", "hair", "nail", "shoe", "shoes", "sneakers", "boot", "boots",
-    "dress", "shirt", "tshirt", "pants", "jeans", "hat", "cap", "backpack", "luggage", "suitcase",
-    "baby", "toddler", "kids", "children", "pet", "pets", "dog", "cat", "hamster", "litter",
-    "sports", "yoga", "gym", "camping", "tent", "fishing", "aquarium", "plant", "flower", "vase", "candle", "lamp",
-    "gift", "party", "wedding", "christmas",
-    "dormitorio", "salon", "cocina", "armario", "escritorio", "oficina", "zapato", "zapatos", "hogar", "casa", "bano"
+    "rug", "rugs", "carpet", "carpets", "sofa", "couch", "stationery", "pencil",
+    "mousepad", "keyboard", "mop", "broom",
+    "kitchen", "baking", "cookware", "snack", "fruit", "egg", "rice", "bread",
+    "jewelry", "jewellery", "necklace", "bracelet", "makeup", "lipstick",
+    "shoe", "shoes", "sneakers", "dress", "shirt", "tshirt", "pants", "jeans", "hat",
+    "baby", "toddler", "hamster", "litter", "aquarium", "flower", "vase", "candle", "wedding",
+    "dormitorio", "salon", "cocina", "armario", "escritorio", "zapato", "zapatos", "bano"
 }
 
 # Arquetipos funcionales estrictos (cada combinación requiere contexto inequívoco de vehículo)
@@ -343,7 +336,6 @@ def cj_request_seguro(method, url, json_body=None, reintentos=2):
     headers = {"CJ-Access-Token": CJ_ACCESS_TOKEN, "Content-Type": "application/json"}
     for intento in range(reintentos + 1):
         try:
-            # Respeta el límite de 1 petición/segundo (QPS=1) de la API estándar de CJ Dropshipping
             time.sleep(1.05 if intento == 0 else 1.90)
             if method == "GET":
                 resp = requests.get(url, headers=headers, timeout=18)
@@ -830,7 +822,6 @@ def agente_6_datos_podar_catalogo():
         if cupo_real["qty_rem"] is not None or cupo_real["amt_rem"] is not None:
             print(f"📏 [Cupo Real Vendedor eBay] Unidades restantes: {cupo_real['qty_rem']} | Importe restante: {cupo_real['amt_rem']}€")
 
-        # Bloquea durante 30 días los SKUs ya finalizados/podados previamente para no reciclar perdedores
         for ended_item in root.findall(".//eb:EndedList//eb:Item", ns):
             sku_end = ended_item.findtext("eb:SKU", default="", namespaces=ns).strip()
             if sku_end and sku_end not in skus_excluidos:
@@ -1150,10 +1141,11 @@ def es_categoria_oficial_motor(cat_cj):
     return any(ok in c for ok in ("automobile", "motorcycle", "automotive", "car ", "cars", "auto ", "vehicle", "scooter"))
 
 def evaluar_filtro_motor_ue(titulo_en, categoria_cj=""):
-    """Valida nicho motor bloqueando cajas/bolsas/soportes genéricos y keyword stuffing de hogar."""
+    """Filtra accesorios de coche/moto con precisión quirúrgica y bloquea el Efecto Caja."""
     titulo_norm = normalizar_texto_sin_tildes(titulo_en)
     palabras_titulo = set(re.findall(r"[a-z0-9]+", titulo_norm))
 
+    # 1. Bloqueo de seguridad / prohibidos reales (sin falsos positivos en piezas normales)
     if "helmet" in palabras_titulo or "helmets" in palabras_titulo:
         accesorios_casco = {"lock", "net", "bag", "holder", "rack", "strap", "hook", "liner", "pad"}
         if len(palabras_titulo.intersection(accesorios_casco)) == 0:
@@ -1162,6 +1154,11 @@ def evaluar_filtro_motor_ue(titulo_en, categoria_cj=""):
     if len(palabras_titulo.intersection(PALABRAS_PROHIBIDAS_SIEMPRE)) > 0:
         return False, "veto_seguridad"
 
+    if "brake" in palabras_titulo and "handbrake" not in palabras_titulo:
+        if len(palabras_titulo.intersection({"pad", "pads", "disc", "discs", "rotor", "caliper", "line"})) > 0:
+            return False, "veto_seguridad"
+
+    # 2. Bloqueo de artículos domésticos/ropa que meten "car" al final por relleno
     if len(palabras_titulo.intersection(PALABRAS_HOGAR_ROPA)) > 0:
         return False, "hogar_ropa"
 
@@ -1170,8 +1167,8 @@ def evaluar_filtro_motor_ue(titulo_en, categoria_cj=""):
     tiene_arquetipo = len(extraer_arquetipos_motor(titulo_en)) > 0
     es_contenedor_generico = len(palabras_titulo.intersection(PALABRAS_CONTENEDOR_GENERICO)) > 0
 
-    # Candado anti-cajas genéricas: si el título habla de caja/cesta/bolsa/funda/soporte,
-    # NO nos fiamos de la categoría de CJ; exigimos coche/moto/maletero/manillar en el propio título.
+    # 3. Candado anti-cajas genéricas: cualquier caja, cesta, bolsa, funda o soporte
+    # debe mencionar explícitamente coche, moto o pieza de vehículo en el propio título.
     if es_contenedor_generico and not (tiene_ancla_vehiculo or tiene_pieza_motor or tiene_arquetipo):
         return False, "caja_o_contenedor_generico"
 
@@ -1415,7 +1412,7 @@ def agente_1_cazar_candidatos_motor(
                     stats["sin_motor"] += 1
                 else:
                     stats["veto_seg"] += 1
-                    if len(muestras_vetadas) < 4:
+                    if len(muestras_vetadas) < 5:
                         muestras_vetadas.append(f"{titulo_en[:45]} ({motivo_filtro})")
                 continue
 
