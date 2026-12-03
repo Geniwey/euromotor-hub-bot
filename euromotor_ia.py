@@ -14,14 +14,14 @@ import numpy as np
 import imageio.v2 as imageio
 import xml.etree.ElementTree as ET
 from bs4 import BeautifulSoup
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 from io import BytesIO
 
 # ==============================================================================
-# INTERRUPTOR MAESTRO Y LÍMITES DE CUENTA PARTICULAR (EDITABLES EN 5 SEGUNDOS)
+# INTERRUPTOR MAESTRO Y LÍMITES DE CUENTA PARTICULAR
 # ==============================================================================
 PAUSAR_PUBLICACIONES = False      # False = Publica 1 accesorio ganador de motor por ejecución
-ANUNCIOS_POR_CICLO = 1            # Exactamente 1 anuncio publicado por ejecución (con hasta 40 alternativas de respaldo)
+ANUNCIOS_POR_CICLO = 1            # Exactamente 1 anuncio publicado por ejecución
 MAX_ANUNCIOS_ACTIVOS = 25         # Techo simultáneo (con rotación 10d usa ~90 de los 150 gratis/mes)
 STOCK_POR_ANUNCIO = 1             # 1 ud. por anuncio: maximiza el límite de unidades de cuentas nuevas
 DIAS_PODA_SIN_VENTAS = 10         # Rotación rápida: si en 10 días no vende, libera hueco y mete otro producto
@@ -44,19 +44,18 @@ EBAY_STATIC_TOKEN = os.environ.get("EBAY_TOKEN", "").strip()
 EBAY_XML_URL = "https://api.ebay.com/ws/api.dll"
 EBAY_OAUTH_URL = "https://api.ebay.com/identity/v1/oauth2/token"
 
-# Blindaje financiero Particular (0,00€ inserción + Control de Envío CJ + Techo 49,00€)
+# Blindaje financiero Particular (0,00€ inserción + Logística UE real + Techo 49,00€)
 TARIFA_INSERCION_EBAY = 0.00      # Cuenta Particular: 0,00€ (verificado antes de publicar con VerifyAddFixedPriceItem)
 TASA_PROMO_EBAY = 0.025           # Colchón de seguridad del 2.5% para margen extra o futuras campañas
-COLCHON_SEGURIDAD_ENVIO = 0.55    # Margen extra ante variaciones de tarifa postal
-ENVIO_RESPALDO_CONSERVADOR = 4.20 # Si CJ no devuelve tarifa exacta, asume 4.20€
-ENVIO_MAXIMO_IDEAL = 6.90         # Evita productos con envíos desproporcionados (ej. 10,28€ en packs ligeros)
-ENVIO_MAXIMO_RESPALDO = 8.90      # Tope de rescate si no hubiera suficientes candidatos con envío <= 6,90€
-BENEFICIO_MINIMO_OBJETIVO = 1.85  # Suelo mínimo estándar (en mini-accesorios baja a 1,20€ para precios gancho)
-MARGEN_PROPORCIONAL_COSTE = 0.25  # 25% mínimo sobre coste total CJ+envío para productos medianos/altos
+COLCHON_SEGURIDAD_ENVIO = 0.50    # Margen extra ante variaciones de tarifa postal
+ENVIO_RESPALDO_CONSERVADOR = 5.50 # Si CJ no devuelve tarifa exacta, asume 5.50€
+ENVIO_MAXIMO_UE = 11.50           # Techo realista para mensajería UE -> España (evita descartar envíos de 7€-9€)
+BENEFICIO_MINIMO_OBJETIVO = 1.80  # Suelo mínimo estándar (en mini-accesorios baja a 1,20€)
+MARGEN_PROPORCIONAL_COSTE = 0.24  # 24% mínimo sobre coste total CJ+envío
 PRECIO_MAXIMO_IDEAL = 27.95       # Rango dulce de compra impulsiva en accesorios de coche/moto
-PRECIO_MAXIMO_FLEXIBLE = 49.00    # Techo máximo mantenido en 49,00€ para kits completos, alforjas o fundas
+PRECIO_MAXIMO_FLEXIBLE = 49.00    # Techo máximo mantenido en 49,00€
 
-# Almacenes UE seguros (PL y ES son los hubs principales de CJ en Europa; DE excluida por LUCID)
+# Almacenes UE seguros (DE excluida por normativa de envases LUCID)
 ALMACENES_UE_FUERA_ES = ["PL", "FR", "IT", "CZ", "NL", "BE"]
 ALMACENES_UE_PERMITIDOS = ["PL", "FR", "IT", "CZ", "NL", "BE", "ES"]
 INFO_ALMACENES_UE = {
@@ -69,7 +68,7 @@ INFO_ALMACENES_UE = {
     "NL": {"nombre": "Países Bajos", "ubicacion": "Ámsterdam, Países Bajos", "cp": None, "dispatch": 3},
 }
 
-# Anclas OBLIGATORIAS en el título: sin al menos una palabra o pieza inequívoca de motor en productNameEn, NO entra nada
+# Anclas explícitas de vehículo (coche / moto / scooter)
 PALABRAS_ANCLA_VEHICULO = {
     "car", "cars", "auto", "automobile", "automobiles", "automotive", "vehicle", "vehicles",
     "truck", "trucks", "suv", "van", "camper", "jeep",
@@ -77,83 +76,99 @@ PALABRAS_ANCLA_VEHICULO = {
     "biker", "motocross", "atv", "utv"
 }
 
-# Piezas y zonas exclusivas de coche/moto (también validan que sea 100% motor)
+# Piezas específicas exclusivas de coche/moto (sin palabras ambiguas como "plate", "wheel" o "valve" sueltas)
 PALABRAS_PIEZA_MOTOR = {
     "dashboard", "windshield", "windscreen", "sunvisor", "sunshade", "sunshades",
     "trunk", "backseat", "headrest", "armrest", "steering", "shifter", "handbrake",
-    "tire", "tires", "tyre", "tyres", "hubcap", "valve",
+    "tire", "tires", "tyre", "tyres", "hubcap",
     "bumper", "fender", "mudguard", "mudflap", "spoiler", "grille", "rearview", "blindspot",
-    "wiper", "wipers", "detailing", "microfiber",
+    "wiper", "wipers", "detailing",
     "saddlebag", "saddlebags", "handlebar", "handlebars", "kickstand", "fairing", "footpeg", "footpegs",
-    "towing", "hitch", "cupholder", "weatherstrip", "seatbelt", "keychain"
+    "towing", "hitch", "cupholder", "weatherstrip", "seatbelt", "fob",
+    "glovebox", "taillight", "headlight"
 }
 
-# Bloqueo estricto de peligros, electrónica conflictiva, imanes, juguetes, adultos y basura doméstica
+# Contenedores/fundas genéricos: si aparece cualquiera de estas palabras, NO basta la categoría de CJ;
+# el título DEBE incluir obligatoriamente una ancla de vehículo o pieza de motor.
+PALABRAS_CONTENEDOR_GENERICO = {
+    "box", "boxes", "crate", "crates", "bin", "bins", "basket", "baskets",
+    "container", "containers", "organizer", "organizers", "organiser", "organisers",
+    "bag", "bags", "pouch", "pouches", "case", "cases", "holder", "holders",
+    "rack", "racks", "stand", "stands", "hook", "hooks", "mat", "mats",
+    "cover", "covers", "pad", "pads", "tray", "trays", "drawer", "drawers"
+}
+
+# Bloqueo estricto de peligros, baterías, piezas críticas de seguridad, adultos y marcas
 PALABRAS_PROHIBIDAS_SIEMPRE = {
-    "tattoo", "patch", "badge", "emblem", "logo",
     "toy", "toys", "doll", "rc", "plush", "stuffed", "teddy", "diecast", "miniature", "figurine",
     "condom", "condoms", "condomerie", "erotic", "adult", "sex", "novelty",
     "battery", "batteries", "lithium", "powerbank", "knife", "knives", "blade",
     "hammer", "breaker", "escape", "rescue",
     "laser", "medical", "therapy", "massage", "massager", "supplement", "vitamin", "cream",
     "serum", "cosmetic", "perfume", "cbd", "vape", "smoke", "weapon", "gun",
-    "magnet", "magnetic", "magnets", "neodymium", "magsafe",
-    "airbag", "brake", "brakes", "headlight", "xenon", "hid", "neon",
-    "obd", "obd2", "scanner", "diagnostic", "tpms", "relay", "fuse", "inverter",
-    "starter", "booster", "transmitter", "bluetooth", "gps", "tracker", "radar",
-    "dashcam", "dvr", "radio", "carplay", "tint", "exhaust",
+    "neodymium", "airbag", "brake", "brakes", "xenon", "hid",
+    "obd", "obd2", "scanner", "diagnostic", "tpms", "inverter",
+    "starter", "booster", "transmitter", "gps", "tracker", "radar",
+    "dashcam", "dvr", "radio", "carplay", "exhaust",
     "lego", "disney", "marvel", "pokemon", "nike", "adidas", "gucci", "rolex", "dyson", "philips",
-    "iman", "imanes", "magnetico", "magnetica", "neodimio", "bateria", "litio",
-    "navaja", "cuchillo", "martillo", "rompecristales",
-    "bombilla", "faro", "inhibidor", "rastreador", "freno", "frenos",
-    "medico", "terapia", "masaje", "aerosol", "inflamable", "peluche", "peluches", "juguete", "juguetes"
+    "neodimio", "bateria", "litio", "navaja", "cuchillo", "martillo", "rompecristales",
+    "inhibidor", "rastreador", "freno", "frenos", "medico", "terapia", "masaje",
+    "aerosol", "inflamable", "peluche", "peluches", "juguete", "juguetes"
 }
 
-# Palabras de hogar/cajas domésticas/ropa/cocina: vetadas SIEMPRE para evitar cajas de plástico o cubos de casa
-PALABRAS_HOGAR_Y_CAJAS = {
-    "bedroom", "living", "closet", "wardrobe", "cabinet", "drawer", "shelf", "bookshelf",
+# Palabras de hogar, garaje, ropa, oficina, cocina, equipaje o mascotas (vetadas siempre, aunque hagan keyword stuffing con "car")
+PALABRAS_HOGAR_ROPA = {
+    "home", "house", "household", "garage", "garden", "yard", "lawn", "patio", "balcony",
+    "bedroom", "living", "closet", "wardrobe", "cabinet", "bookshelf", "shelf", "shelves",
     "laundry", "clothes", "clothing", "underbed", "pantry", "fridge", "refrigerator",
-    "dining", "mattress", "pillowcase", "soap", "dish", "plate", "bowl", "mug", "lunch",
-    "bathroom", "toilet", "shower", "polyresin", "bedding", "duvet", "curtain", "curtains",
-    "sofa", "couch", "kitchen", "baking", "cookware", "jewelry", "necklace", "bracelet",
-    "dress", "shirt", "tshirt", "pants", "jeans", "sneakers", "makeup", "lipstick",
-    "flower", "dormitorio", "salon", "cocina", "armario", "25l", "30l", "40l", "50l", "60l"
+    "dining", "dinner", "ceramic", "porcelain", "mattress", "pillowcase", "soap", "dish", "bowl", "mug", "lunch",
+    "bathroom", "bath", "toilet", "shower", "polyresin", "bedding", "duvet", "curtain", "curtains",
+    "rug", "rugs", "carpet", "carpets", "sofa", "couch", "chair", "office", "desk", "stationery", "pencil", "pen",
+    "mouse", "mousepad", "keyboard", "laptop", "vacuum", "mop", "broom",
+    "kitchen", "baking", "cookware", "food", "snack", "fruit", "egg", "rice", "bread",
+    "jewelry", "jewellery", "necklace", "bracelet", "watch", "glasses", "sunglasses",
+    "makeup", "lipstick", "hair", "nail", "shoe", "shoes", "sneakers", "boot", "boots",
+    "dress", "shirt", "tshirt", "pants", "jeans", "hat", "cap", "backpack", "luggage", "suitcase",
+    "baby", "toddler", "kids", "children", "pet", "pets", "dog", "cat", "hamster", "litter",
+    "sports", "yoga", "gym", "camping", "tent", "fishing", "aquarium", "plant", "flower", "vase", "candle", "lamp",
+    "gift", "party", "wedding", "christmas",
+    "dormitorio", "salon", "cocina", "armario", "escritorio", "oficina", "zapato", "zapatos", "hogar", "casa", "bano"
 }
 
-# Arquetipos funcionales exactos (permite variedad real y evita repetir dos productos idénticos)
+# Arquetipos funcionales estrictos (cada combinación requiere contexto inequívoco de vehículo)
 REGLAS_ARQUETIPOS_MOTOR = [
     ("PARABRISAS_NIEVE", [("windshield", "snow"), ("windshield", "ice"), ("windscreen", "snow"), ("parabrisas", "hielo"), ("parabrisas", "nieve"), ("luna", "heladas")]),
-    ("PARASOL_COCHE", [("sunshade",), ("parasol",), ("parasoles",), ("windshield", "sun"), ("windscreen", "sun"), ("sun", "visor")]),
+    ("PARASOL_COCHE", [("sunshade",), ("parasol",), ("parasoles",), ("windshield", "sun"), ("windscreen", "sun"), ("car", "sun", "visor")]),
     ("FUNDA_MOTO_EXTERIOR", [("motorcycle", "cover"), ("motorbike", "cover"), ("scooter", "cover"), ("funda", "moto"), ("cubierta", "moto")]),
     ("FUNDA_COCHE_EXTERIOR", [("car", "cover"), ("auto", "cover"), ("suv", "cover"), ("funda", "coche"), ("cubierta", "coche")]),
-    ("ORGANIZADOR_MALETERO", [("trunk", "organizer"), ("trunk", "storage"), ("boot", "organizer"), ("organizador", "maletero")]),
-    ("RED_CARGA_MALETERO", [("cargo", "net"), ("trunk", "net"), ("mesh", "net"), ("red", "maletero"), ("red", "carga"), ("malla", "equipaje")]),
-    ("RANURA_ASIENTO", [("seat", "gap"), ("gap", "filler"), ("crevice",), ("ranura", "asiento"), ("hueco", "asiento")]),
-    ("COJIN_ASIENTO", [("seat", "cushion"), ("lumbar", "car"), ("neck", "pillow"), ("headrest", "pillow"), ("cojin", "asiento"), ("almohada", "coche")]),
-    ("FUNDA_ASIENTO", [("seat", "cover"), ("funda", "asiento"), ("protector", "asiento")]),
-    ("GANCHO_REPOSACABEZAS", [("headrest", "hook"), ("seat", "hook"), ("seat", "hanger"), ("gancho", "reposacabezas"), ("ganchos", "asiento"), ("percha", "coche")]),
-    ("ORGANIZADOR_RESPALDO", [("backseat", "organizer"), ("kick", "mat"), ("organizador", "respaldo"), ("protector", "respaldo")]),
-    ("SOPORTE_MOVIL_COCHE", [("car", "phone"), ("phone", "mount"), ("vent", "holder"), ("dashboard", "holder"), ("soporte", "movil"), ("soporte", "telefono")]),
+    ("ORGANIZADOR_MALETERO", [("trunk", "organizer"), ("trunk", "storage"), ("trunk", "box"), ("boot", "organizer"), ("organizador", "maletero")]),
+    ("RED_CARGA_MALETERO", [("cargo", "net"), ("trunk", "net"), ("car", "mesh", "net"), ("red", "maletero"), ("red", "carga"), ("malla", "equipaje")]),
+    ("RANURA_ASIENTO", [("seat", "gap"), ("gap", "filler"), ("car", "crevice"), ("seat", "crevice"), ("ranura", "asiento"), ("hueco", "asiento")]),
+    ("COJIN_ASIENTO", [("car", "seat", "cushion"), ("lumbar", "car"), ("car", "neck", "pillow"), ("headrest", "pillow"), ("cojin", "asiento"), ("almohada", "coche")]),
+    ("FUNDA_ASIENTO", [("car", "seat", "cover"), ("auto", "seat", "cover"), ("funda", "asiento"), ("protector", "asiento")]),
+    ("GANCHO_REPOSACABEZAS", [("headrest", "hook"), ("car", "seat", "hook"), ("seat", "hanger"), ("gancho", "reposacabezas"), ("ganchos", "asiento"), ("percha", "coche")]),
+    ("ORGANIZADOR_RESPALDO", [("backseat", "organizer"), ("car", "kick", "mat"), ("organizador", "respaldo"), ("protector", "respaldo")]),
+    ("SOPORTE_MOVIL_COCHE", [("car", "phone"), ("car", "phone", "mount"), ("air", "vent", "holder"), ("dashboard", "holder"), ("soporte", "movil"), ("soporte", "telefono")]),
     ("SOPORTE_MOVIL_MOTO", [("motorcycle", "phone"), ("motorbike", "phone"), ("handlebar", "phone"), ("handlebar", "holder"), ("soporte", "manillar")]),
-    ("BOLSA_MANILLAR_MOTO", [("handlebar", "bag"), ("fork", "bag"), ("tank", "bag"), ("bolsa", "manillar"), ("bolsa", "deposito")]),
+    ("BOLSA_MANILLAR_MOTO", [("handlebar", "bag"), ("motorcycle", "fork", "bag"), ("motorcycle", "tank", "bag"), ("bolsa", "manillar"), ("bolsa", "deposito")]),
     ("ALFORJAS_MOTO", [("saddlebag",), ("saddlebags",), ("alforja",), ("alforjas",)]),
-    ("BASE_CABALLETE_MOTO", [("kickstand",), ("side", "stand"), ("caballete",), ("pata", "cabra")]),
+    ("BASE_CABALLETE_MOTO", [("kickstand",), ("motorcycle", "side", "stand"), ("moto", "side", "stand"), ("caballete",), ("pata", "cabra")]),
     ("FUNDA_VOLANTE", [("steering", "wheel"), ("funda", "volante")]),
     ("ESPEJO_ANGULO_MUERTO", [("blind", "spot"), ("blindspot",), ("angulo", "muerto"), ("punto", "ciego")]),
     ("TAPONES_VALVULA", [("valve", "cap"), ("valve", "caps"), ("tire", "valve"), ("tapones", "valvula"), ("tapon", "valvula")]),
-    ("PORTAVASOS_COCHE", [("cup", "holder"), ("cupholder",), ("drink", "holder"), ("portavasos",)]),
-    ("PAPELERA_COCHE", [("car", "trash"), ("car", "garbage"), ("bin", "car"), ("papelera", "coche"), ("basura", "coche")]),
-    ("KIT_LIMPIEZA_DETAILING", [("car", "cleaning"), ("car", "wash"), ("wash", "mitt"), ("detailing",), ("cepillo", "coche"), ("guante", "lavado")]),
-    ("BAYETA_MICROFIBRA_COCHE", [("microfiber", "car"), ("drying", "towel"), ("car", "towel"), ("bayeta", "coche"), ("gamuza", "coche")]),
+    ("PORTAVASOS_COCHE", [("car", "cup", "holder"), ("cupholder",), ("car", "drink", "holder"), ("portavasos",)]),
+    ("PAPELERA_COCHE", [("car", "trash"), ("car", "garbage"), ("trash", "bin", "car"), ("papelera", "coche"), ("basura", "coche")]),
+    ("KIT_LIMPIEZA_DETAILING", [("car", "cleaning"), ("car", "wash"), ("car", "wash", "mitt"), ("detailing",), ("cepillo", "coche"), ("guante", "lavado")]),
+    ("BAYETA_MICROFIBRA_COCHE", [("microfiber", "car"), ("car", "drying", "towel"), ("car", "towel"), ("bayeta", "coche"), ("gamuza", "coche")]),
     ("ESCOBILLAS_LIMPIAPARABRISAS", [("wiper",), ("wipers",), ("escobilla",), ("escobillas",), ("limpiaparabrisas",)]),
-    ("ALFOMBRILLA_SALPICADERO", [("dashboard", "mat"), ("anti", "slip", "mat"), ("nonslip", "mat"), ("alfombrilla", "salpicadero"), ("antideslizante", "salpicadero")]),
+    ("ALFOMBRILLA_SALPICADERO", [("dashboard", "mat"), ("car", "anti", "slip", "mat"), ("dashboard", "nonslip"), ("alfombrilla", "salpicadero"), ("antideslizante", "salpicadero")]),
     ("FUNDA_LLAVE_COCHE", [("key", "fob"), ("car", "key", "cover"), ("car", "key", "case"), ("funda", "llave"), ("carcasa", "llave")]),
     ("LLAVERO_MOTOR", [("keychain", "car"), ("keychain", "motorcycle"), ("keyring", "car"), ("llavero", "coche"), ("llavero", "moto")]),
-    ("REPOSABRAZOS_CONSOLA", [("armrest",), ("console", "pad"), ("reposabrazos",), ("apoyabrazos",)]),
+    ("REPOSABRAZOS_CONSOLA", [("armrest",), ("car", "console", "pad"), ("reposabrazos",), ("apoyabrazos",)]),
     ("ESLINGA_REMOLQUE", [("tow", "strap"), ("towing",), ("eslinga",), ("remolque",)]),
     ("CANDADO_RED_CASCO", [("helmet", "lock"), ("helmet", "net"), ("helmet", "bag"), ("candado", "casco"), ("red", "casco")]),
-    ("PROTECTOR_PUERTA_PARAGOLPES", [("door", "guard"), ("bumper", "protector"), ("edge", "guard"), ("scuff", "plate"), ("protector", "puerta"), ("protector", "paragolpes")]),
-    ("GUANTES_MOTO", [("motorcycle", "gloves"), ("riding", "gloves"), ("guantes", "moto")]),
+    ("PROTECTOR_PUERTA_PARAGOLPES", [("car", "door", "guard"), ("bumper", "protector"), ("door", "edge", "guard"), ("scuff", "plate"), ("protector", "puerta"), ("protector", "paragolpes")]),
+    ("GUANTES_MOTO", [("motorcycle", "gloves"), ("motorbike", "gloves"), ("riding", "gloves"), ("guantes", "moto")]),
     ("MANOMETRO_NEUMATICOS", [("tire", "pressure"), ("tire", "gauge"), ("manometro",)]),
     ("ALMOHADILLA_CINTURON", [("seatbelt", "pad"), ("seatbelt", "cover"), ("seatbelt", "cushion"), ("almohadilla", "cinturon"), ("protector", "cinturon")]),
     ("CLIPS_CABLE_COCHE", [("cable", "clip", "car"), ("wire", "holder", "car"), ("organizer", "clip", "car"), ("clip", "cable")]),
@@ -168,7 +183,6 @@ def normalizar_texto_sin_tildes(texto):
     return t
 
 def parsear_precio_cj(valor, tomar_maximo=False):
-    """Extrae precio numérico limpio aunque CJ devuelva '$4.50', 'EUR 12.90' o '2.10 -- 5.40'."""
     nums = re.findall(r"\d+(?:\.\d+)?", str(valor or ""))
     if not nums:
         return 0.0
@@ -187,9 +201,7 @@ def extraer_arquetipos_motor(titulo):
     return detectados
 
 def es_producto_repetido(titulo_candidato, lista_titulos_existentes):
-    """Comprueba si un accesorio cumple exactamente la misma función que otro ya activo en eBay."""
     arq_cand = extraer_arquetipos_motor(titulo_candidato)
-
     stop_words = {
         "para", "con", "sin", "por", "los", "las", "del", "una", "uno", "coche", "moto",
         "universal", "ajuste", "capas", "uds", "pack", "car", "auto", "motorcycle",
@@ -202,10 +214,8 @@ def es_producto_repetido(titulo_candidato, lista_titulos_existentes):
 
     for tit_ex in lista_titulos_existentes:
         arq_ex = extraer_arquetipos_motor(tit_ex)
-
         if arq_cand and arq_ex and len(arq_cand.intersection(arq_ex)) > 0:
             return True
-
         if arq_cand and arq_ex and len(arq_cand.intersection(arq_ex)) == 0:
             continue
 
@@ -236,11 +246,9 @@ def obtener_token_ebay_vivo():
     verificar_formato_secretos()
     if not EBAY_REFRESH_TOKEN:
         return EBAY_STATIC_TOKEN
-
     if es_token_auth_n_auth(EBAY_REFRESH_TOKEN):
         print("🔑 [Seguridad] Detectado Token clásico Auth'n'Auth de eBay.")
         return EBAY_REFRESH_TOKEN
-
     if "#f^0#r^0#" in EBAY_REFRESH_TOKEN or len(EBAY_REFRESH_TOKEN) > 1500:
         print("🔑 [Seguridad] Detectado User Access Token directo de eBay. Conectando...")
         return EBAY_REFRESH_TOKEN
@@ -252,14 +260,11 @@ def obtener_token_ebay_vivo():
             "Content-Type": "application/x-www-form-urlencoded",
             "Authorization": f"Basic {b64_auth}"
         }
-        data = {
-            "grant_type": "refresh_token",
-            "refresh_token": EBAY_REFRESH_TOKEN
-        }
+        data = {"grant_type": "refresh_token", "refresh_token": EBAY_REFRESH_TOKEN}
         try:
             res = requests.post(EBAY_OAUTH_URL, headers=headers, data=data, timeout=15)
             if res.status_code == 200 and res.json().get("access_token"):
-                print("🔑 [Seguridad] Access Token OAuth de eBay generado con éxito desde Refresh Token (18 meses).")
+                print("🔑 [Seguridad] Access Token OAuth de eBay generado con éxito desde Refresh Token.")
                 return res.json()["access_token"]
             else:
                 print(f"⚠️ Error renovando token eBay ({res.status_code}): {res.text}")
@@ -278,10 +283,7 @@ def obtener_token_publico_ebay():
                 "Content-Type": "application/x-www-form-urlencoded",
                 "Authorization": f"Basic {b64_auth}"
             }
-            data = {
-                "grant_type": "client_credentials",
-                "scope": "https://api.ebay.com/oauth/api_scope"
-            }
+            data = {"grant_type": "client_credentials", "scope": "https://api.ebay.com/oauth/api_scope"}
             res = requests.post(EBAY_OAUTH_URL, headers=headers, data=data, timeout=15)
             if res.status_code == 200 and res.json().get("access_token"):
                 return res.json()["access_token"]
@@ -290,7 +292,6 @@ def obtener_token_publico_ebay():
     return EBAY_ACTIVE_TOKEN
 
 def obtener_modelos_groq_activos():
-    """Detecta todos los modelos válidos de Groq y los ordena por fiabilidad JSON."""
     preferidos = [
         "llama-3.3-70b-versatile",
         "qwen/qwen3-32b",
@@ -327,7 +328,7 @@ def obtener_access_token_cj():
     try:
         url = "https://developers.cjdropshipping.com/api2.0/v1/authentication/getAccessToken"
         res = requests.post(url, json={"apiKey": CJ_TOKEN}, timeout=15).json()
-        time.sleep(1.0)
+        time.sleep(1.1)
         if res.get("result") and res.get("data", {}).get("accessToken"):
             print("🔑 [CJ Dropshipping] Access Token obtenido correctamente.")
             return res["data"]["accessToken"]
@@ -339,11 +340,11 @@ def obtener_access_token_cj():
 CJ_ACCESS_TOKEN = obtener_access_token_cj()
 
 def cj_request_seguro(method, url, json_body=None, reintentos=2):
-    """Petición a CJ con protección automática contra rate-limit (429 / 1600200)."""
     headers = {"CJ-Access-Token": CJ_ACCESS_TOKEN, "Content-Type": "application/json"}
     for intento in range(reintentos + 1):
         try:
-            time.sleep(0.42 if intento == 0 else 1.15)
+            # Respeta el límite de 1 petición/segundo (QPS=1) de la API estándar de CJ Dropshipping
+            time.sleep(1.05 if intento == 0 else 1.90)
             if method == "GET":
                 resp = requests.get(url, headers=headers, timeout=18)
             else:
@@ -363,12 +364,8 @@ def cj_request_seguro(method, url, json_body=None, reintentos=2):
     return {}
 
 def llamar_groq(system_prompt, user_prompt, json_mode=True, temperatura=0.22):
-    """Llama a Groq con rotación automática entre modelos si hay límite o error de formato."""
     url = "https://api.groq.com/openai/v1/chat/completions"
-    headers = {
-        "Authorization": f"Bearer {GROQ_API_KEY}",
-        "Content-Type": "application/json"
-    }
+    headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
     instruccion_extra = "\nResponde ÚNICAMENTE con un objeto JSON válido, sin texto adicional ni bloques markdown." if json_mode else ""
 
     for modelo in GROQ_MODELOS_ACTIVOS[:4]:
@@ -430,7 +427,6 @@ def limpiar_xml(texto):
     )
 
 def extraer_errores_xml(res_xml):
-    """Separa los errores reales (SeverityCode=Error) con su código eBay y parámetros ocultos."""
     errores_reales = []
     try:
         root = ET.fromstring(res_xml)
@@ -475,29 +471,19 @@ def es_error_desajuste_ubicacion(mensaje_error):
 def es_error_limite_vendedor(mensaje_error):
     msg = str(mensaje_error or "").lower()
     claves_limite = [
-        "selling limit",
-        "límite de venta",
-        "limite de venta",
-        "superado el límite",
-        "superado el limite",
-        "selling privileges",
-        "allowance",
-        "cantidad máxima",
-        "cantidad maxima",
-        "monthly limit",
-        "límite mensual"
+        "selling limit", "límite de venta", "limite de venta",
+        "superado el límite", "superado el limite", "selling privileges",
+        "allowance", "cantidad máxima", "cantidad maxima",
+        "monthly limit", "límite mensual"
     ]
     return any(k in msg for k in claves_limite)
 
 def es_error_alta_vendedor(mensaje_error):
     msg = str(mensaje_error or "").lower()
     claves_alta = [
-        "necesitamos información adicional",
-        "necesitamos informacion adicional",
-        "crear una cuenta de vendedor",
-        "create a seller account",
-        "seller registration",
-        "managed payments"
+        "necesitamos información adicional", "necesitamos informacion adicional",
+        "crear una cuenta de vendedor", "create a seller account",
+        "seller registration", "managed payments"
     ]
     return any(k in msg for k in claves_alta)
 
@@ -535,7 +521,6 @@ def ebay_xml_call(call_name, xml_body):
     return resp.text
 
 def subir_fotos_a_ebay_eps(lista_urls):
-    """Aloja las fotos directamente en los servidores de eBay (i.ebayimg.com) con respaldo automático a URLs directas."""
     urls_ebay = []
     urls_respaldo = []
     ultimo_error_eps = ""
@@ -584,8 +569,22 @@ def enviar_telegram(texto, botones=None):
     except Exception as e:
         print(f"⚠️ Aviso enviando Telegram: {e}")
 
+def enviar_video_telegram(ruta_mp4, caption=""):
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID or not os.path.exists(ruta_mp4):
+        return
+    try:
+        url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendVideo"
+        with open(ruta_mp4, "rb") as f_vid:
+            requests.post(
+                url,
+                data={"chat_id": TELEGRAM_CHAT_ID, "caption": caption[:1000]},
+                files={"video": f_vid},
+                timeout=45
+            )
+    except Exception as e:
+        print(f"⚠️ Aviso enviando vídeo a Telegram: {e}")
+
 def consultar_envio_real_cj(vid, origen_ue, destino_ue="ES"):
-    """Consulta la tarifa logística real en CJ Dropshipping para no perder dinero nunca."""
     if not vid:
         return None, None
     try:
@@ -615,7 +614,6 @@ def consultar_envio_real_cj(vid, origen_ue, destino_ue="ES"):
     return None, None
 
 def espiar_competencia_ebay_es(query_busqueda):
-    """Analiza precios reales (producto + envío) solo de rivales situados en la Unión Europea."""
     token_pub = obtener_token_publico_ebay()
     if not token_pub or not query_busqueda:
         return None
@@ -673,13 +671,11 @@ def espiar_competencia_ebay_es(query_busqueda):
     return None
 
 def calcular_economia_blindada(coste_prod_real, envio_real_ue, mediana_competencia=None):
-    """Fija precio .95€ competitivo frente a rivales UE, con soporte mini-accesorios y margen sano hasta 49,00€."""
     envio_asegurado = round(envio_real_ue + COLCHON_SEGURIDAD_ENVIO, 2)
     coste_total_cj = round(coste_prod_real + envio_asegurado, 2)
     tasa_total_ebay = (0.115 + TASA_PROMO_EBAY) * 1.21
     fijo_ebay = 0.35 * 1.21
 
-    # En mini-accesorios (coste CJ <= 2,20€) permite beneficio limpio desde 1,20€ para precios gancho
     suelo_beneficio = 1.20 if coste_prod_real <= 2.20 else BENEFICIO_MINIMO_OBJETIVO
     beneficio_objetivo = max(suelo_beneficio, round(coste_total_cj * MARGEN_PROPORCIONAL_COSTE, 2))
     precio_bruto = (coste_total_cj + fijo_ebay + TARIFA_INSERCION_EBAY + beneficio_objetivo) / (1.0 - tasa_total_ebay)
@@ -698,7 +694,7 @@ def calcular_economia_blindada(coste_prod_real, envio_real_ue, mediana_competenc
         if precio_comp > precio_minimo_psicologico:
             precio_venta = round(precio_comp, 2)
     elif mediana_competencia is None:
-        extra_sin_rival = 1.00 if precio_minimo_psicologico <= 13.95 else (2.00 if precio_minimo_psicologico <= 24.95 else 3.00)
+        extra_sin_rival = 1.00 if precio_minimo_psicologico <= 14.95 else (2.00 if precio_minimo_psicologico <= 25.95 else 3.00)
         if precio_minimo_psicologico + extra_sin_rival <= PRECIO_MAXIMO_FLEXIBLE:
             precio_venta = round(precio_minimo_psicologico + extra_sin_rival, 2)
 
@@ -758,7 +754,6 @@ def obtener_detalle_variante_cj(pid):
         return None, None, 0.0
 
 def inspeccionar_configuracion_anuncios_activos(item_ids):
-    """Consulta GetItem en los anuncios ya publicados para extraer exactamente el país y política que funcionan."""
     paises_verificados = []
     ship_profiles_verificados = []
     for iid in item_ids[:4]:
@@ -784,7 +779,7 @@ def inspeccionar_configuracion_anuncios_activos(item_ids):
     return paises_verificados, ship_profiles_verificados
 
 def agente_6_datos_podar_catalogo():
-    print(f"📊 [Agente 6 - Datos] Auditando catálogo activo en eBay (rotación {DIAS_PODA_SIN_VENTAS}d + escudo CJ)...")
+    print(f"📊 [Agente 6 - Datos] Auditando catálogo activo e historial 30d en eBay (rotación {DIAS_PODA_SIN_VENTAS}d + escudo CJ)...")
     if not EBAY_ACTIVE_TOKEN:
         print("⚠️ Sin token activo de eBay, saltando auditoría inicial.")
         return [], [], [], 0, [], {}, [], []
@@ -798,10 +793,18 @@ def agente_6_datos_podar_catalogo():
           <PageNumber>1</PageNumber>
         </Pagination>
       </ActiveList>
+      <EndedList>
+        <Include>true</Include>
+        <DurationInDays>30</DurationInDays>
+        <Pagination>
+          <EntriesPerPage>200</EntriesPerPage>
+          <PageNumber>1</PageNumber>
+        </Pagination>
+      </EndedList>
     </GetMyeBaySellingRequest>"""
 
     res_xml = ebay_xml_call("GetMyeBaySelling", xml)
-    skus_activos = []
+    skus_excluidos = []
     titulos_activos = []
     precios_activos = []
     ids_activos = []
@@ -827,7 +830,13 @@ def agente_6_datos_podar_catalogo():
         if cupo_real["qty_rem"] is not None or cupo_real["amt_rem"] is not None:
             print(f"📏 [Cupo Real Vendedor eBay] Unidades restantes: {cupo_real['qty_rem']} | Importe restante: {cupo_real['amt_rem']}€")
 
-        for item in root.findall(".//eb:Item", ns):
+        # Bloquea durante 30 días los SKUs ya finalizados/podados previamente para no reciclar perdedores
+        for ended_item in root.findall(".//eb:EndedList//eb:Item", ns):
+            sku_end = ended_item.findtext("eb:SKU", default="", namespaces=ns).strip()
+            if sku_end and sku_end not in skus_excluidos:
+                skus_excluidos.append(sku_end)
+
+        for item in root.findall(".//eb:ActiveList//eb:Item", ns):
             item_id_el = item.find("eb:ItemID", ns)
             if item_id_el is None or not item_id_el.text:
                 continue
@@ -838,8 +847,8 @@ def agente_6_datos_podar_catalogo():
 
             sku_el = item.find("eb:SKU", ns)
             sku_txt = sku_el.text.strip() if (sku_el is not None and sku_el.text) else ""
-            if sku_txt:
-                skus_activos.append(sku_txt)
+            if sku_txt and sku_txt not in skus_excluidos:
+                skus_excluidos.append(sku_txt)
 
             precio_el = item.find(".//eb:CurrentPrice", ns)
             precio_ebay = float(precio_el.text.strip()) if (precio_el is not None and precio_el.text) else 0.0
@@ -897,8 +906,8 @@ def agente_6_datos_podar_catalogo():
         print(f"Aviso en lectura de catálogo activo: {e}")
 
     paises_probados, ship_profiles_probados = inspeccionar_configuracion_anuncios_activos(ids_activos)
-    print(f"📋 [Agente 6] Anuncios activos: {len(titulos_activos)}/{MAX_ANUNCIOS_ACTIVOS} | Rotados hoy: {eliminados}")
-    return skus_activos, titulos_activos, precios_activos, eliminados, ganadores, cupo_real, paises_probados, ship_profiles_probados
+    print(f"📋 [Agente 6] Anuncios activos: {len(titulos_activos)}/{MAX_ANUNCIOS_ACTIVOS} | Rotados hoy: {eliminados} | SKUs en cuarentena 30d: {len(skus_excluidos)}")
+    return skus_excluidos, titulos_activos, precios_activos, eliminados, ganadores, cupo_real, paises_probados, ship_profiles_probados
 
 # ==============================================================================
 # AGENTE 4 (PEDIDOS + PAGO CJ WALLET + TRACKING): Automatiza compras y envíos
@@ -929,9 +938,9 @@ def agente_4_pedidos_y_tracking_automatico():
         ns = {"eb": "urn:ebay:apis:eBLBaseComponents"}
 
         for order in root.findall(".//eb:Order", ns):
-            order_id = order.findtext("eb:OrderID", default="", namespaces=ns)
-            paid_time = order.findtext("eb:PaidTime", default="", namespaces=ns)
-            shipped_time = order.findtext("eb:ShippedTime", default="", namespaces=ns)
+            order_id = order.findtext("eb:OrderID", default="", namespaces=ns).strip()
+            paid_time = order.findtext("eb:PaidTime", default="", namespaces=ns).strip()
+            shipped_time = order.findtext("eb:ShippedTime", default="", namespaces=ns).strip()
             total_pagado = float(order.findtext("eb:AmountPaid", default="0", namespaces=ns) or 0)
 
             if not order_id or not paid_time or shipped_time:
@@ -942,8 +951,6 @@ def agente_4_pedidos_y_tracking_automatico():
                 continue
 
             sku_pid = tx.findtext("eb:Item/eb:SKU", default="", namespaces=ns).strip()
-            item_id = tx.findtext("eb:Item/eb:ItemID", default="", namespaces=ns).strip()
-            tx_id = tx.findtext("eb:TransactionID", default="", namespaces=ns).strip()
             cantidad = int(tx.findtext("eb:QuantityPurchased", default="1", namespaces=ns) or 1)
             origen_almacen = tx.findtext("eb:Item/eb:Country", default="PL", namespaces=ns).strip() or "PL"
 
@@ -957,38 +964,39 @@ def agente_4_pedidos_y_tracking_automatico():
 
             if det_cj.get("result") and det_cj.get("data"):
                 cj_data = det_cj["data"]
-                track_num = str(cj_data.get("trackNumber") or "").strip()
-                carrier = str(cj_data.get("logisticName") or "Standard").strip()
-                cj_oid = str(cj_data.get("orderId") or order_id)
+                if isinstance(cj_data, list) and cj_data:
+                    cj_data = cj_data[0]
+                if isinstance(cj_data, dict):
+                    track_num = str(cj_data.get("trackNumber") or "").strip()
+                    carrier = str(cj_data.get("logisticName") or "Standard").strip()
+                    cj_oid = str(cj_data.get("orderId") or order_id).strip()
 
-                if track_num:
-                    complete_xml = f"""<?xml version="1.0" encoding="utf-8"?>
-                    <CompleteSaleRequest xmlns="urn:ebay:apis:eBLBaseComponents">
-                      <ItemID>{item_id}</ItemID>
-                      <TransactionID>{tx_id}</TransactionID>
-                      <OrderID>{order_id}</OrderID>
-                      <Shipped>true</Shipped>
-                      <Shipment>
-                        <ShipmentTrackingDetails>
-                          <ShipmentTrackingNumber>{limpiar_xml(track_num)}</ShipmentTrackingNumber>
-                          <ShippingCarrierUsed>{limpiar_xml(carrier[:30])}</ShippingCarrierUsed>
-                        </ShipmentTrackingDetails>
-                      </Shipment>
-                    </CompleteSaleRequest>"""
-                    ebay_xml_call("CompleteSale", complete_xml)
-                    trackings_subidos += 1
-                    enviar_telegram(f"📦 TRACKING EUROMOTOR SUBIDO A EBAY\nPedido: {order_id}\nTracking: {track_num} ({carrier})")
+                    if track_num:
+                        complete_xml = f"""<?xml version="1.0" encoding="utf-8"?>
+                        <CompleteSaleRequest xmlns="urn:ebay:apis:eBLBaseComponents">
+                          <OrderID>{html.escape(order_id)}</OrderID>
+                          <Shipped>true</Shipped>
+                          <Shipment>
+                            <ShipmentTrackingDetails>
+                              <ShipmentTrackingNumber>{html.escape(track_num)}</ShipmentTrackingNumber>
+                              <ShippingCarrierUsed>{html.escape(carrier[:30])}</ShippingCarrierUsed>
+                            </ShipmentTrackingDetails>
+                          </Shipment>
+                        </CompleteSaleRequest>"""
+                        ebay_xml_call("CompleteSale", complete_xml)
+                        trackings_subidos += 1
+                        enviar_telegram(f"📦 TRACKING EUROMOTOR SUBIDO A EBAY\nPedido: {order_id}\nTracking: {track_num} ({carrier})")
+                        continue
+
+                    if str(cj_data.get("orderStatus", "")).upper() in ("CREATED", "UNPAID"):
+                        pay_res = cj_request_seguro(
+                            "POST",
+                            "https://developers.cjdropshipping.com/api2.0/v1/shopping/order/payBalance",
+                            json_body={"orderId": cj_oid}
+                        )
+                        if pay_res.get("result"):
+                            enviar_telegram(f"💸 PEDIDO EUROMOTOR PAGADO CON CJ WALLET\nPedido eBay: {order_id}\nID CJ: {cj_oid}")
                     continue
-
-                if str(cj_data.get("orderStatus", "")).upper() in ("CREATED", "UNPAID"):
-                    pay_res = cj_request_seguro(
-                        "POST",
-                        "https://developers.cjdropshipping.com/api2.0/v1/shopping/order/payBalance",
-                        json_body={"orderId": cj_oid}
-                    )
-                    if pay_res.get("result"):
-                        enviar_telegram(f"💸 PEDIDO EUROMOTOR PAGADO CON CJ WALLET\nPedido eBay: {order_id}\nID CJ: {cj_oid}")
-                continue
 
             addr = order.find(".//eb:ShippingAddress", ns)
             if addr is None:
@@ -1043,7 +1051,11 @@ def agente_4_pedidos_y_tracking_automatico():
             )
 
             if create_res.get("result") and create_res.get("data"):
-                cj_order_id = str(create_res["data"])
+                raw_data = create_res["data"]
+                if isinstance(raw_data, dict):
+                    cj_order_id = str(raw_data.get("orderId") or raw_data.get("id") or order_id).strip()
+                else:
+                    cj_order_id = str(raw_data).strip()
                 pedidos_tramitados += 1
 
                 pay_res = cj_request_seguro(
@@ -1076,10 +1088,9 @@ def agente_4_pedidos_y_tracking_automatico():
     return pedidos_tramitados, trackings_subidos
 
 # ==============================================================================
-# AGENTE 1 (CAZADOR ULTRA-INTELIGENTE 100% MOTOR UE): Mini-Accesorios + Hasta 49€
+# AGENTE 1 (CAZADOR DE MOTOR UE): Categorías oficiales CJ + Candado Anti-Cajas
 # ==============================================================================
 def obtener_categorias_cj_motor():
-    """Obtiene TODAS las categorías hoja y subcategorías de Automoción y Moto en CJ."""
     res = cj_request_seguro("GET", "https://developers.cjdropshipping.com/api2.0/v1/product/getCategory", reintentos=1)
     cat_ids_hoja = []
     cat_ids_nivel2 = []
@@ -1127,11 +1138,19 @@ def obtener_categorias_cj_motor():
             todas.append(c)
 
     if todas:
-        print(f"🗂️ [Árbol Categorías CJ] {len(todas)} categorías hoja/subnivel de Motor listas para escanear.")
+        print(f"🗂️ [Árbol Categorías CJ] {len(todas)} categorías oficiales de Motor detectadas en CJ.")
     return todas
 
+def es_categoria_oficial_motor(cat_cj):
+    c = normalizar_texto_sin_tildes(cat_cj)
+    if not c:
+        return False
+    if any(no in c for no in ("toy", "rc ", "diecast", "doll", "figure")):
+        return False
+    return any(ok in c for ok in ("automobile", "motorcycle", "automotive", "car ", "cars", "auto ", "vehicle", "scooter"))
+
 def evaluar_filtro_motor_ue(titulo_en, categoria_cj=""):
-    """Filtro blindado: EXIGE ancla explícita de coche/moto en el título y veta cajas/hogar/adultos/peligros."""
+    """Valida nicho motor bloqueando cajas/bolsas/soportes genéricos y keyword stuffing de hogar."""
     titulo_norm = normalizar_texto_sin_tildes(titulo_en)
     palabras_titulo = set(re.findall(r"[a-z0-9]+", titulo_norm))
 
@@ -1143,27 +1162,26 @@ def evaluar_filtro_motor_ue(titulo_en, categoria_cj=""):
     if len(palabras_titulo.intersection(PALABRAS_PROHIBIDAS_SIEMPRE)) > 0:
         return False, "veto_seguridad"
 
-    if len(palabras_titulo.intersection(PALABRAS_HOGAR_Y_CAJAS)) > 0:
-        return False, "hogar_ropa"
-
-    frases_vetadas = (
-        "storage box", "storage bin", "folding box", "plastic box", "clothes organizer",
-        "trash can", "garbage can", "waste bin", "laundry basket"
-    )
-    if any(f in titulo_norm for f in frases_vetadas):
+    if len(palabras_titulo.intersection(PALABRAS_HOGAR_ROPA)) > 0:
         return False, "hogar_ropa"
 
     tiene_ancla_vehiculo = len(palabras_titulo.intersection(PALABRAS_ANCLA_VEHICULO)) > 0
     tiene_pieza_motor = len(palabras_titulo.intersection(PALABRAS_PIEZA_MOTOR)) > 0
     tiene_arquetipo = len(extraer_arquetipos_motor(titulo_en)) > 0
+    es_contenedor_generico = len(palabras_titulo.intersection(PALABRAS_CONTENEDOR_GENERICO)) > 0
 
-    if not (tiene_ancla_vehiculo or tiene_pieza_motor or tiene_arquetipo):
+    # Candado anti-cajas genéricas: si el título habla de caja/cesta/bolsa/funda/soporte,
+    # NO nos fiamos de la categoría de CJ; exigimos coche/moto/maletero/manillar en el propio título.
+    if es_contenedor_generico and not (tiene_ancla_vehiculo or tiene_pieza_motor or tiene_arquetipo):
+        return False, "caja_o_contenedor_generico"
+
+    cat_es_motor = es_categoria_oficial_motor(categoria_cj)
+    if not (cat_es_motor or tiene_ancla_vehiculo or tiene_pieza_motor or tiene_arquetipo):
         return False, "sin_ancla_motor"
 
     return True, "ok"
 
 def extraer_urls_fotos_cj(det_data, prod):
-    """Extrae todas las fotos válidas desde productImageSet o productImage."""
     brutas = []
     if isinstance(det_data, dict):
         img_set = det_data.get("productImageSet")
@@ -1201,7 +1219,6 @@ def extraer_urls_fotos_cj(det_data, prod):
     return limpias[:12]
 
 def consultar_catalogo_cj_ue(pais, kw="", pagina=1, cat_id=""):
-    """Consulta CJ Product List V2 y devuelve (lista_productos, total_registros)."""
     productos_normalizados = []
     total_registros = 0
 
@@ -1224,10 +1241,15 @@ def consultar_catalogo_cj_ue(pais, kw="", pagina=1, cat_id=""):
             for b in bloques:
                 plist = (b or {}).get("productList") or []
                 for it in plist:
+                    cat_completa = " / ".join(filter(None, [
+                        str(it.get("oneCategoryName") or "").strip(),
+                        str(it.get("twoCategoryName") or "").strip(),
+                        str(it.get("threeCategoryName") or "").strip()
+                    ]))
                     productos_normalizados.append({
                         "pid": it.get("id") or it.get("pid"),
                         "productNameEn": it.get("nameEn") or it.get("productNameEn") or "",
-                        "categoryName": it.get("threeCategoryName") or it.get("twoCategoryName") or "",
+                        "categoryName": cat_completa,
                         "sellPrice": it.get("sellPrice") or it.get("nowPrice") or "0",
                         "productImage": it.get("bigImage") or it.get("productImage") or "",
                         "listedNum": it.get("listedNum") or 0
@@ -1255,38 +1277,34 @@ def consultar_catalogo_cj_ue(pais, kw="", pagina=1, cat_id=""):
     return productos_normalizados, total_registros
 
 def calcular_score_oportunidad(cand, prio_set, precios_activos=None):
-    """Puntúa margen limpio, ventaja real de precio frente a rivales UE, demanda y variedad de gama."""
     score = 0.0
     score += cand["beneficio_neto"] * 4.5
 
-    # Premia fuertemente ser más barato que la mediana UE y penaliza salir por encima
     if cand["mediana_comp"] is None:
         score += 7.0
     elif cand["ventaja_precio"] >= 0:
-        score += 6.0 + min(cand["ventaja_precio"] * 2.8, 12.0)
+        score += 6.5 + min(cand["ventaja_precio"] * 2.8, 12.0)
     else:
-        score -= min(abs(cand["ventaja_precio"]) * 2.5, 10.0)
+        score -= min(abs(cand["ventaja_precio"]) * 2.0, 8.0)
 
-    # Premia envíos económicos y proporcionales
-    if cand["envio_real_ue"] <= 4.80:
-        score += 4.5
-    elif cand["envio_real_ue"] <= ENVIO_MAXIMO_IDEAL:
-        score += 2.0
+    if cand["envio_real_ue"] <= 5.50:
+        score += 5.0
+    elif cand["envio_real_ue"] <= 8.00:
+        score += 2.5
 
     score += min(math.log1p(max(0, cand["listed_num"])) * 2.0, 12.0)
     if cand["almacen"] in prio_set:
         score += 4.0
 
-    # Balanceo inteligente de gamas para que la tienda tenga mini-accesorios económicos, normales y premium <=49€
     activos = precios_activos or []
-    num_eco = sum(1 for p in activos if p <= 15.95)
-    num_norm = sum(1 for p in activos if 15.95 < p <= PRECIO_MAXIMO_IDEAL)
+    num_eco = sum(1 for p in activos if p <= 16.95)
+    num_norm = sum(1 for p in activos if 16.95 < p <= PRECIO_MAXIMO_IDEAL)
     num_prem = sum(1 for p in activos if p > PRECIO_MAXIMO_IDEAL)
 
     pvp = cand["precio_venta"]
-    if pvp <= 15.95 and num_eco <= min(num_norm, num_prem) + 1:
+    if pvp <= 16.95 and num_eco <= min(num_norm, num_prem) + 1:
         score += 7.5
-    elif 15.95 < pvp <= PRECIO_MAXIMO_IDEAL and num_norm <= min(num_eco, num_prem) + 1:
+    elif 16.95 < pvp <= PRECIO_MAXIMO_IDEAL and num_norm <= min(num_eco, num_prem) + 1:
         score += 6.0
     elif pvp > PRECIO_MAXIMO_IDEAL and num_prem <= min(num_eco, num_norm):
         score += 4.5
@@ -1294,7 +1312,6 @@ def calcular_score_oportunidad(cand, prio_set, precios_activos=None):
     return round(score, 2)
 
 def ordenar_candidatos_mix_inteligente(candidatos, precios_activos, paises_prioritarios=None):
-    """Coloca el candidato con mejor margen, mejor precio vs rivales y mayor variedad como #1 absoluto."""
     prio_set = set(paises_prioritarios or ALMACENES_UE_FUERA_ES)
     for c in candidatos:
         c["score_oportunidad"] = calcular_score_oportunidad(c, prio_set, precios_activos)
@@ -1315,7 +1332,7 @@ def agente_1_cazar_candidatos_motor(
     perfiles=None,
     paises_probados=None,
     almacenes_excluidos=None,
-    max_candidatos=40
+    max_candidatos=35
 ):
     excluidos = set(almacenes_excluidos or [])
 
@@ -1335,59 +1352,28 @@ def agente_1_cazar_candidatos_motor(
     if "ES" in paises_activos and "ES" not in orden_paises:
         orden_paises.append("ES")
 
-    print(f"🔍 [Agente 1 - Subnichos Motor UE] Escaneando almacenes: {', '.join(orden_paises)} (meta: hasta {max_candidatos} alternativas)...")
+    print(f"🔍 [Agente 1 - Motor UE] Escaneando almacenes: {', '.join(orden_paises)} (meta: hasta {max_candidatos} candidatos)...")
     cat_ids_motor = obtener_categorias_cj_motor()
     random.shuffle(cat_ids_motor)
 
-    subnichos_motor_kw = [
-        # Mini-accesorios económicos de alta rotación
-        "tire valve cap",
-        "headrest hook",
-        "car key cover",
-        "blind spot mirror",
-        "car microfiber towel",
-        "anti slip car mat",
-        "car cable clip",
-        "helmet net",
-        "seatbelt pad",
-        "car cup holder",
-        "car brush",
-        "valve caps",
-        "motorcycle keychain",
-        "car sticker decal",
-        # Accesorios de interior y confort coche
-        "car organizer",
+    keywords_motor_nucleo = [
+        "car",
+        "motorcycle",
+        "auto",
+        "scooter",
         "trunk organizer",
-        "seat gap",
-        "car seat cover",
-        "steering wheel cover",
-        "windshield sunshade",
-        "windshield cover",
-        "car phone holder",
-        "car mirror",
-        "car cleaning",
-        "car cushion",
-        "car mat",
-        "car trash",
-        "backseat organizer",
-        "armrest pad",
-        "door edge guard",
-        # Accesorios moto y scooter
-        "motorcycle cover",
-        "scooter cover",
-        "motorcycle bag",
-        "handlebar bag",
-        "saddlebag",
-        "motorcycle phone",
-        "kickstand",
-        "helmet lock",
-        "motorcycle gloves",
-        "tire pressure gauge"
+        "seat cover",
+        "phone holder",
+        "sunshade",
+        "valve cap",
+        "key cover",
+        "microfiber",
+        "saddlebag"
     ]
-    random.shuffle(subnichos_motor_kw)
+    random.shuffle(keywords_motor_nucleo)
 
     candidatos_ideales = []
-    candidatos_respaldo = []
+    candidatos_viables = []
     vistos = set(skus_excluidos)
     titulos_referencia = list(titulos_excluidos)
     stats = {
@@ -1405,13 +1391,13 @@ def agente_1_cazar_candidatos_motor(
     muestras_vetadas = []
 
     def total_acumulados():
-        return len(candidatos_ideales) + len(candidatos_respaldo)
+        return len(candidatos_ideales) + len(candidatos_viables)
 
     def procesar_lote_productos(pais, productos_lista):
         for prod in productos_lista:
-            if len(candidatos_ideales) >= max_candidatos or total_acumulados() >= max_candidatos + 12:
+            if len(candidatos_ideales) >= max_candidatos or total_acumulados() >= max_candidatos + 15:
                 break
-            if sum(1 for c in candidatos_ideales if c["almacen"] == pais) >= 18:
+            if sum(1 for c in candidatos_ideales if c["almacen"] == pais) >= 16:
                 break
 
             pid = str(prod.get("pid") or "").strip()
@@ -1425,7 +1411,7 @@ def agente_1_cazar_candidatos_motor(
 
             ok_motor, motivo_filtro = evaluar_filtro_motor_ue(titulo_en, cat_cj)
             if not ok_motor:
-                if motivo_filtro == "sin_ancla_motor":
+                if motivo_filtro in ("sin_ancla_motor", "caja_o_contenedor_generico"):
                     stats["sin_motor"] += 1
                 else:
                     stats["veto_seg"] += 1
@@ -1438,7 +1424,6 @@ def agente_1_cazar_candidatos_motor(
                 continue
 
             coste_base = parsear_precio_cj(prod.get("sellPrice", "0"), tomar_maximo=False)
-            # Incluye mini-accesorios desde 0,25€ hasta kits/alforjas de 31,00€ (PVP <= 49,00€)
             if not (0.25 <= coste_base <= 31.00):
                 stats["precio_fuera"] += 1
                 continue
@@ -1452,6 +1437,9 @@ def agente_1_cazar_candidatos_motor(
             if not det_data or not vid:
                 stats["calidad_fotos"] += 1
                 continue
+
+            if not cat_cj:
+                cat_cj = str(det_data.get("categoryName") or "").strip()
 
             coste_prod_real = max(coste_base, coste_variante_max)
             if coste_prod_real > 31.00:
@@ -1468,9 +1456,7 @@ def agente_1_cazar_candidatos_motor(
             tarifas_validas = [t for t in (envio_es, envio_fr) if t is not None]
             envio_real_ue = max(tarifas_validas) if tarifas_validas else ENVIO_RESPALDO_CONSERVADOR
 
-            # Filtra envíos desproporcionados (guardando entre 6,90€ y 8,90€ solo como red de seguridad)
-            tope_envio_permitido = ENVIO_MAXIMO_RESPALDO if coste_prod_real >= 12.00 else ENVIO_MAXIMO_IDEAL
-            if envio_real_ue > tope_envio_permitido:
+            if envio_real_ue > ENVIO_MAXIMO_UE:
                 stats["envio_caro"] += 1
                 continue
 
@@ -1484,21 +1470,21 @@ def agente_1_cazar_candidatos_motor(
             mediana_comp = comp["mediana"] if comp else None
             titulos_rivales = comp["titulos_top"] if comp else []
 
-            if mediana_comp and eco_base["precio_minimo"] > mediana_comp + 4.50:
+            if mediana_comp and eco_base["precio_minimo"] > mediana_comp + 7.50:
                 stats["caro_vs_ebay"] += 1
                 continue
 
             eco = calcular_economia_blindada(coste_prod_real, envio_real_ue, mediana_comp)
             ventaja_precio = round((mediana_comp - eco["precio_venta"]), 2) if mediana_comp else 0.0
-            etiqueta_gama = "Mini-Accesorio" if eco["precio_venta"] <= 15.95 else ("Normal" if eco["precio_venta"] <= PRECIO_MAXIMO_IDEAL else "Premium <=49€")
+            etiqueta_gama = "Mini-Accesorio" if eco["precio_venta"] <= 16.95 else ("Normal" if eco["precio_venta"] <= PRECIO_MAXIMO_IDEAL else "Premium <=49€")
 
-            es_ideal = (envio_real_ue <= ENVIO_MAXIMO_IDEAL) and (mediana_comp is None or eco["precio_venta"] <= mediana_comp + 2.50)
-            destino_lista = candidatos_ideales if es_ideal else candidatos_respaldo
-            marca_nivel = "Ideal" if es_ideal else "Respaldo"
+            es_ideal = (mediana_comp is None) or (eco["precio_venta"] <= mediana_comp + 3.00)
+            destino_lista = candidatos_ideales if es_ideal else candidatos_viables
+            marca_nivel = "Ideal" if es_ideal else "Viable"
 
             print(
                 f"✅ [Candidato {marca_nivel} {etiqueta_gama} #{len(destino_lista)+1}] ({pais}) {titulo_en[:44]} | "
-                f"PVP: {eco['precio_venta']}€ (Envío {envio_real_ue}€ | +{eco['beneficio_neto']}€)"
+                f"PVP: {eco['precio_venta']}€ (Prod {coste_prod_real}€ + Envío {envio_real_ue}€ | +{eco['beneficio_neto']}€)"
             )
             titulos_referencia.append(titulo_en)
             destino_lista.append({
@@ -1526,58 +1512,51 @@ def agente_1_cazar_candidatos_motor(
                 "gama": etiqueta_gama
             })
 
-    # Fase 1: Comprobar almacenes con stock real en CJ (saltando almacenes a 0 al instante)
+    # Fase 1: Inventario real de cada almacén UE con stock (p.1 a p.4)
     almacenes_con_stock = []
     for pais in orden_paises:
         if len(candidatos_ideales) >= max_candidatos:
             break
-        stats["consultas_cj"] += 1
-        lote_p1, total_p1 = consultar_catalogo_cj_ue(pais, kw="", pagina=1)
-        if not lote_p1:
-            print(f"⚪ CJ Almacén {pais}: 0 productos en stock (omitido al instante).")
-            continue
-        print(f"📦 CJ Almacén {pais} (inventario p.1): {len(lote_p1)}/{total_p1} productos.")
-        almacenes_con_stock.append(pais)
-        procesar_lote_productos(pais, lote_p1)
+        for pag in (1, 2, 3, 4):
+            if len(candidatos_ideales) >= max_candidatos:
+                break
+            stats["consultas_cj"] += 1
+            lote_pg, total_pg = consultar_catalogo_cj_ue(pais, kw="", pagina=pag)
+            if not lote_pg:
+                if pag == 1:
+                    print(f"⚪ CJ Almacén {pais}: 0 productos en stock (omitido al instante).")
+                break
+            if pag == 1:
+                almacenes_con_stock.append(pais)
+            print(f"📦 CJ Almacén {pais} (inventario p.{pag}): {len(lote_pg)}/{total_pg} productos.")
+            procesar_lote_productos(pais, lote_pg)
+            if len(lote_pg) < 100:
+                break
 
-    # Fase 2: Barrer las categorías oficiales de Automoción y Moto en los almacenes con stock
+    # Fase 2: Categorías oficiales de Automoción y Moto en los almacenes con stock
     for pais in almacenes_con_stock:
         if len(candidatos_ideales) >= max_candidatos:
             break
-        for cid_cj in cat_ids_motor:
-            if len(candidatos_ideales) >= max_candidatos or sum(1 for c in candidatos_ideales if c["almacen"] == pais) >= 18:
+        for cid_cj in cat_ids_motor[:12]:
+            if len(candidatos_ideales) >= max_candidatos:
                 break
             stats["consultas_cj"] += 1
             lote_cat, _ = consultar_catalogo_cj_ue(pais, kw="", pagina=1, cat_id=cid_cj)
             if lote_cat:
-                print(f"📦 CJ Almacén {pais} (catMotor={cid_cj}): {len(lote_cat)} productos.")
                 procesar_lote_productos(pais, lote_cat)
 
-    # Fase 3: Barrido de 40 subnichos (mini-accesorios + interior coche + moto)
-    for pais in almacenes_con_stock:
-        if len(candidatos_ideales) >= max_candidatos:
-            break
-        for kw in subnichos_motor_kw:
-            if len(candidatos_ideales) >= max_candidatos or sum(1 for c in candidatos_ideales if c["almacen"] == pais) >= 18:
-                break
-            stats["consultas_cj"] += 1
-            lote_kw, _ = consultar_catalogo_cj_ue(pais, kw=kw, pagina=1)
-            if lote_kw:
-                print(f"📦 CJ Almacén {pais} (kw='{kw}'): {len(lote_kw)} productos.")
-                procesar_lote_productos(pais, lote_kw)
-
-    # Fase 4 (Red de seguridad extra): Paginación profunda p.2..p.5 si aún quedan pocos candidatos ideales
-    if len(candidatos_ideales) < 12:
+    # Fase 3: Búsqueda directa por términos núcleo de motor si aún faltan candidatos
+    if len(candidatos_ideales) < 10:
         for pais in almacenes_con_stock:
-            for pag in (2, 3, 4, 5):
+            if len(candidatos_ideales) >= max_candidatos:
+                break
+            for kw in keywords_motor_nucleo:
                 if len(candidatos_ideales) >= max_candidatos:
                     break
                 stats["consultas_cj"] += 1
-                lote_pg, _ = consultar_catalogo_cj_ue(pais, kw="", pagina=pag)
-                if not lote_pg:
-                    break
-                print(f"📦 CJ Almacén {pais} (profundidad p.{pag}): {len(lote_pg)} productos.")
-                procesar_lote_productos(pais, lote_pg)
+                lote_kw, _ = consultar_catalogo_cj_ue(pais, kw=kw, pagina=1)
+                if lote_kw:
+                    procesar_lote_productos(pais, lote_kw)
 
     if muestras_vetadas:
         print(f"🧪 [Muestra descartada seguridad/hogar]: {' | '.join(muestras_vetadas)}")
@@ -1592,14 +1571,20 @@ def agente_1_cazar_candidatos_motor(
     print(f"📊 [Resumen Radar CJ] {resumen_stats}")
 
     ideales_ordenados = ordenar_candidatos_mix_inteligente(candidatos_ideales, precios_activos, paises_prioritarios=paises_probados or ALMACENES_UE_FUERA_ES)
-    respaldo_ordenados = ordenar_candidatos_mix_inteligente(candidatos_respaldo, precios_activos, paises_prioritarios=paises_probados or ALMACENES_UE_FUERA_ES) if candidatos_respaldo else []
-    combinados = (ideales_ordenados + respaldo_ordenados)[:max_candidatos]
+    viables_ordenados = ordenar_candidatos_mix_inteligente(candidatos_viables, precios_activos, paises_prioritarios=paises_probados or ALMACENES_UE_FUERA_ES) if candidatos_viables else []
+    combinados = (ideales_ordenados + viables_ordenados)[:max_candidatos]
     return combinados, resumen_stats
 
 # ==============================================================================
-# AGENTE 2 (DISEÑO): 10 Imágenes + Vídeo Vertical .MP4 (Reels/TikTok) + CSV Canva
+# AGENTE 2 (DISEÑO): 10 Imágenes + Vídeo Vertical .MP4 enviado a Telegram
 # ==============================================================================
-def agente_2_diseno_multimedia(producto):
+def cargar_fuente_legible(tamano):
+    try:
+        return ImageFont.load_default(size=tamano)
+    except TypeError:
+        return ImageFont.load_default()
+
+def agente_2_diseno_multimedia(producto, titulo_es=""):
     print("🎨 [Agente 2 - Diseño] Creando 10 anuncios Motor + Vídeo Vertical MP4 + Lote CSV para Canva...")
     pais_cod = producto.get("almacen", "PL")
     nombre_pais = INFO_ALMACENES_UE.get(pais_cod, INFO_ALMACENES_UE["PL"])["nombre"]
@@ -1623,7 +1608,11 @@ def agente_2_diseno_multimedia(producto):
             foto_url = producto["fotos"][idx % len(producto["fotos"])]
             writer.writerow([v.get("id", idx+1), v.get("gancho", ""), v.get("angulo", ""), f"{producto['precio_venta']}€", foto_url])
 
+    fuente_top = cargar_fuente_legible(38)
+    fuente_bot = cargar_fuente_legible(30)
     frames_video = []
+    ruta_mp4 = "anuncios_generados/reel_euromotor_viral.mp4"
+
     try:
         for idx, v in enumerate(lista_variantes):
             foto_url = producto["fotos"][idx % len(producto["fotos"])]
@@ -1634,9 +1623,9 @@ def agente_2_diseno_multimedia(producto):
             draw = ImageDraw.Draw(lienzo)
             color_fondo = v.get("color_hex", "#0F172A")
             draw.rectangle([(0, 0), (1080, 130)], fill=color_fondo)
-            draw.text((40, 48), f"★ {v.get('gancho', 'TOP MOTOR').upper()} | {producto['precio_venta']}€ ★", fill="#FFFFFF")
+            draw.text((36, 44), f"{v.get('gancho', 'TOP MOTOR').upper()} | {producto['precio_venta']} EUR", fill="#FFFFFF", font=fuente_top)
             draw.rectangle([(0, 960), (1080, 1080)], fill="#111827")
-            draw.text((40, 1005), f"ENVIO DESDE {nombre_pais.upper()} (3-7 DIAS) - DEVOLUCION 30 DIAS", fill="#10B981")
+            draw.text((36, 1002), f"ENVIO UE DESDE {nombre_pais.upper()} (3-7 DIAS)", fill="#10B981", font=fuente_bot)
 
             ruta_jpg = f"anuncios_generados/anuncio_v{v.get('id', idx+1)}.jpg"
             lienzo_rgb = lienzo.convert("RGB")
@@ -1650,8 +1639,12 @@ def agente_2_diseno_multimedia(producto):
                     frames_video.append(arr_frame)
 
         if frames_video:
-            imageio.mimsave("anuncios_generados/reel_euromotor_viral.mp4", frames_video, fps=15)
-            print("🎬 [Agente 2] Vídeo vertical MP4 generado con éxito.")
+            imageio.mimsave(ruta_mp4, frames_video, fps=15)
+            print("🎬 [Agente 2] Vídeo vertical MP4 generado y enviando a Telegram...")
+            enviar_video_telegram(
+                ruta_mp4,
+                caption=f"🎬 Reel listo para TikTok / Shorts / Reels:\n{titulo_es or producto['titulo_en']} ({producto['precio_venta']}€)"
+            )
     except Exception as e:
         print(f"Aviso en renderizado multimedia: {e}")
 
@@ -1666,7 +1659,7 @@ def obtener_categorias_hoja_ebay_es(query_es, titulo_es=""):
     vistos = set()
 
     token_tax = obtener_token_publico_ebay()
-    consultas = [query_es, titulo_es[:45], "organizadores coche", "accesorios interior coche", "accesorios moto"]
+    consultas = [query_es, titulo_es[:45], "accesorios interior coche", "accesorios moto", "tuning exterior coche"]
 
     if token_tax:
         headers_tax = {
@@ -1696,9 +1689,9 @@ def obtener_categorias_hoja_ebay_es(query_es, titulo_es=""):
                 print(f"⚠️ Aviso Taxonomy API: {e}")
 
     respaldo_seguro = [
-        ("33742", "Organizadores para coche"),
-        ("179697", "Otros accesorios para moto"),
         ("63693", "Otros accesorios interior coche"),
+        ("179697", "Otros accesorios para moto"),
+        ("33742", "Organizadores para coche"),
         ("33696", "Fundas exteriores para coche"),
         ("179695", "Fundas para moto")
     ]
@@ -1781,7 +1774,6 @@ def obtener_politicas_vendedor_ebay(ship_profiles_probados=None):
     return perfiles
 
 def limpiar_texto_politica_ebay(texto):
-    """Elimina cualquier término promocional, magnético, electrónico, de seguridad, marca o enlace."""
     t = str(texto or "")
     t = re.sub(r"https?://\S+|www\.\S+|\S+@\S+", "", t)
     palabras_vetadas_texto = [
@@ -1789,12 +1781,11 @@ def limpiar_texto_politica_ebay(texto):
         "garantia", "garantía", "garantizado", "warranty", "reembolso", "original",
         "oem", "genuine", "homologado", "homologada", "certificado", "certificada",
         "militar", "tactico", "táctico", "policia", "policía", "emergencia", "rescate",
-        "iman", "imán", "imanes", "magnetico", "magnético", "magnetica", "magnética",
-        "neodimio", "magsafe", "litio", "bateria", "batería", "laser", "láser",
+        "neodimio", "litio", "bateria", "batería", "laser", "láser",
         "xenon", "xenón", "radar", "inhibidor", "airbag", "hebilla", "rompecristales",
         "navaja", "cuchillo", "medico", "médico", "terapeutico", "terapéutico", "masaje",
         "bebe", "bebé", "infantil", "dropshipping", "ebay", "amazon", "aliexpress", "paypal", "whatsapp",
-        "iphone", "samsung", "apple", "xiaomi", "bmw", "audi", "mercedes", "benz",
+        "iphone", "samsung", "apple", "xiaomi", "magsafe", "bmw", "audi", "mercedes", "benz",
         "volkswagen", "vw", "ford", "toyota", "honda", "yamaha", "kawasaki", "ducati",
         "suzuki", "ktm", "vespa", "piaggio", "peugeot", "renault", "cupra", "citroen",
         "opel", "nissan", "hyundai", "kia", "porsche", "ferrari", "lamborghini", "tesla",
@@ -1802,11 +1793,11 @@ def limpiar_texto_politica_ebay(texto):
     ]
     for pv in palabras_vetadas_texto:
         t = re.sub(rf"\b{re.escape(pv)}\b", "", t, flags=re.IGNORECASE)
+    t = re.sub(r"\b(?:con|de|en|para)\s+(?=[.,;:]|$)", "", t, flags=re.IGNORECASE)
     t = re.sub(r"[ \t]+", " ", t).strip()
     return t
 
 def construir_html_descripcion_pro(titulo, subtitulo, intro, beneficios, ficha, contenido_paquete, nombre_pais, modo_ultra_limpio=False):
-    """Genera ficha comercial HTML rica; si eBay bloquea filtros en modo rico, conmuta a HTML minimalista ultraseguro."""
     t_esc = html.escape(titulo)
     sub_esc = html.escape(subtitulo)
     intro_esc = html.escape(intro)
@@ -2002,12 +1993,11 @@ def normalizar_seo_listing(seo_raw, producto, texto_limpio, modo_ultra_limpio=Fa
         "descripcion_html": descripcion_html,
         "specifics": specifics_limpios,
         "simplificar_html": usar_html_simple,
-        "omitir_ean_mpn": bool(seo_raw.get("omitir_ean_mpn", False)),
+        "omitir_ean_mpn": bool(seo_raw.get("omitir_ean_mpn", True)),
         "dispatch_override": dispatch_override
     }
 
 def reparar_anuncio_con_groq_ia(producto, seo_actual, error_ebay, cat_fallida="", ronda=1):
-    """Cirujano Universal Groq: lee el error exacto de eBay y repara título, specifics, categoría, HTML o envío."""
     print(f"🩺 [Cirujano IA Groq — Ronda {ronda}/{MAX_RONDAS_REPARACION_IA}] Diagnosticando fallo eBay para salvar producto ideal...")
     especs_json = json.dumps(seo_actual.get("specifics", {}), ensure_ascii=False)
     forzar_html_limpio = ronda >= 2 or es_error_politica_texto(error_ebay)
@@ -2028,9 +2018,8 @@ DIAGNOSTICA Y REPARA SEGÚN EL ERROR:
 1. Si eBay pide un atributo obligatorio en ItemSpecifics (ej. 'Ubicación en el vehículo', 'Tipo', 'Material', 'Color', 'Marca compatible', 'País/Región de fabricación', etc.), AÑÁDELO en "specifics" con un valor válido en español (ej. 'Interior', 'Universal', 'No aplicable', 'Sin marca', 'Negro', 'Plástico ABS').
 2. Si eBay rechaza el valor de algún atributo actual, CORRÍGELO por un valor neutro estándar.
 3. Si eBay dice que la categoría no es válida, no es hoja o cobra tarifa, propón una nueva "query_categoria" de 2 palabras en español distinta a "{seo_actual.get('query_categoria')}".
-4. Si eBay marca Error 240, palabras prohibidas o infracción de políticas, reescribe el título y los textos usando SOLO vocabulario cotidiano, descriptivo y neutro en español (sin marcas, sin términos técnicos/eléctricos/magnéticos/médicos/infantiles/seguridad/promocionales) y pon "simplificar_html": true.
-5. Si el error menciona EAN, MPN o catálogo, pon "omitir_ean_mpn": true.
-6. Si el error menciona tiempo de manipulación (DispatchTimeMax), sugiere "dispatch_time": 3 (o 2).
+4. Si eBay marca Error 240, palabras prohibidas o infracción de políticas, reescribe el título y los textos usando SOLO vocabulario cotidiano, descriptivo y neutro en español (sin marcas, sin términos técnicos/eléctricos/médicos/infantiles/seguridad/promocionales) y pon "simplificar_html": true.
+5. Si el error menciona tiempo de manipulación (DispatchTimeMax), sugiere "dispatch_time": 3 (o 2).
 
 Devuelve ÚNICAMENTE este JSON válido:
 {{
@@ -2050,7 +2039,7 @@ Devuelve ÚNICAMENTE este JSON válido:
   "instalacion": "Colocacion rapida sin herramientas",
   "contenido_paquete": "1 unidad completa",
   "simplificar_html": {str(forzar_html_limpio).lower()},
-  "omitir_ean_mpn": false,
+  "omitir_ean_mpn": true,
   "dispatch_time": null,
   "specifics": {{
     "Marca": "Sin marca",
@@ -2121,7 +2110,7 @@ def construir_xml_publicacion(
         </ListingDetails>"""
 
     bloque_catalog = ""
-    if not seo.get("omitir_ean_mpn", False):
+    if not seo.get("omitir_ean_mpn", True):
         bloque_catalog = """
         <ProductListingDetails>
           <EAN>No aplicable</EAN>
@@ -2172,7 +2161,6 @@ def generar_specifics_xml(specifics_dict, incluir_ean_mpn=True):
     return xml_out
 
 def verificar_tarifa_cero_ebay(xml_verify):
-    """Comprueba con VerifyAddFixedPriceItem que no haya errores reales y la tarifa sea 0,00€."""
     res = ebay_xml_call("VerifyAddFixedPriceItem", xml_verify)
     if "<Ack>Failure</Ack>" in res:
         return False, extraer_errores_xml(res)
@@ -2193,7 +2181,7 @@ def verificar_tarifa_cero_ebay(xml_verify):
     return True, None
 
 def intentar_subida_en_categorias(producto, seo_actual, candidatos_cat, fotos_xml, perfiles, fotos_respaldo_xml=None):
-    specifics_xml = generar_specifics_xml(seo_actual["specifics"], incluir_ean_mpn=not seo_actual.get("omitir_ean_mpn", False))
+    specifics_xml = generar_specifics_xml(seo_actual["specifics"], incluir_ean_mpn=True)
     ultimo_error = "No se pudo validar categoría a coste 0,00€."
     ultima_cat = candidatos_cat[0][0]
 
@@ -2295,7 +2283,7 @@ def agente_3_publicar_tienda_europa(producto, perfiles, titulos_activos=None):
     rivales_txt = "\n".join([f"- {t}" for t in producto.get("titulos_rivales", [])]) or "Sin referencias previas"
 
     seo_raw = llamar_groq(
-        "Eres el Director de Producto y Copywriter Senior de EuroMotor Hub en eBay España, una tienda especializada EXCLUSIVAMENTE en accesorios, equipamiento y cuidado de coches, motos y scooters (incluyendo mini-accesorios prácticos como tapones de válvula, ganchos, fundas de llave, soportes, bayetas, organizadores y equipamiento completo). Prohibido usar marcas registradas (BMW, Audi, Yamaha, Apple, iPhone, Samsung, MagSafe, etc.), palabras promocionales ('gratis', 'oferta', '100%', 'garantia', 'original', 'OEM', 'homologado'), palabras sensibles ('imán', 'magnético', 'litio', 'batería', 'LED', 'láser', 'emergencia', 'seguridad', 'militar') o URLs. Devuelve únicamente JSON válido.",
+        "Eres el Director de Producto y Copywriter Senior de EuroMotor Hub en eBay España, una tienda especializada EXCLUSIVAMENTE en accesorios, equipamiento y cuidado de coches, motos y scooters. Prohibido aprobar cajas plegables genéricas de hogar, cestas, bolsas multiusos o artículos que no hayan sido fabricados específicamente para coche o moto. Prohibido usar marcas registradas (BMW, Audi, Yamaha, Apple, iPhone, Samsung, MagSafe, etc.), palabras promocionales ('gratis', 'oferta', '100%', 'garantia', 'original', 'OEM', 'homologado'), palabras sensibles ('litio', 'batería', 'láser', 'emergencia', 'seguridad', 'militar') o URLs. Devuelve únicamente JSON válido.",
         f"""Analiza este producto y redacta una ficha comercial muy cuidada, persuasiva y detallada para conductores o motoristas en eBay España.
 
 Producto del proveedor: {producto['titulo_en']}
@@ -2303,13 +2291,16 @@ Detalles técnicos del proveedor: {texto_limpio}
 Títulos de referencia en eBay España:
 {rivales_txt}
 
-PASO 1 (FILTRO DE TIENDA): Si este producto NO es un accesorio, herramienta, recambio práctico o equipamiento específico para coche, moto o scooter (por ejemplo, si es una caja de almacenaje de dormitorio, cubo doméstico, juguete, artículo de cocina, oficina o decoración del hogar), pon "es_accesorio_motor": false.
+PASO 1 (FILTRO ESTRICTO DE TIENDA): Pon "es_accesorio_motor": false si el producto es:
+- Una caja plegable genérica, caja de almacenaje doméstico, cesta o bolsa multiusos que no esté diseñada específicamente para coche o moto.
+- Ropa, calzado, decoración, menaje de cocina, papelería, bricolaje general o juguete.
+Solo pon "es_accesorio_motor": true si es un accesorio, pieza o equipamiento específico de coche, moto o scooter.
 
 PASO 2 (REDACCIÓN COMERCIAL RICA Y SEGURA): Si es de motor ("es_accesorio_motor": true), redacta textos completos, claros y convincentes en español neutro sin marcas ni palabras prohibidas:
 - "titulo": título SEO natural de 52 a 72 caracteres indicando función, compatibilidad universal y color/material.
 - "subtitulo_gancho": 1 frase atractiva que resuma el beneficio principal para el vehículo.
 - "introduccion_persuasiva": párrafo completo de 3 a 4 líneas explicando qué problema resuelve en el coche o la moto, cómo mejora la comodidad o protección y por qué es práctico en el día a día.
-- "beneficios_clave": lista de exactamente 5 ventajas concretas y bien redactadas (materiales, resistencia, ajuste universal, instalación sin herramientas, limpieza/uso).
+- "beneficios_clave": lista de exactamente 5 ventajas concretas y bien redactadas.
 - "uso_recomendado": zona del coche o moto donde se utiliza.
 - "instalacion": explicación breve de cómo se coloca.
 - "contenido_paquete": qué incluye exactamente el envío.
@@ -2374,13 +2365,11 @@ Devuelve este JSON exacto:
     fotos_xml = "".join([f"<PictureURL>{url}</PictureURL>" for url in fotos_eps])
     fotos_respaldo_xml = "".join([f"<PictureURL>{url}</PictureURL>" for url in fotos_respaldo])
 
-    # Ronda 0: Intento inicial directo
     item_id, cat_id, error_ebay = intentar_subida_en_categorias(producto, seo, candidatos_cat, fotos_xml, perfiles, fotos_respaldo_xml=fotos_respaldo_xml)
     if not error_ebay and item_id != "ERROR_EBAY":
         print(f"🎉 [Agente 3] ¡PUBLICADO EN EUROMOTOR HUB! ItemID: {item_id}")
         return seo, item_id, cat_id, None, eps_ok, False
 
-    # Rondas 1..MAX_RONDAS_REPARACION_IA: Cirujano IA Groq adapta el anuncio ante cualquier error reparable
     seo_trabajo = seo
     cat_actual = cat_id
     error_actual = error_ebay
@@ -2399,7 +2388,7 @@ Devuelve este JSON exacto:
         if seo_trabajo.get("query_categoria") and seo_trabajo["query_categoria"].lower() != query_anterior.lower():
             cats_ronda = obtener_categorias_hoja_ebay_es(seo_trabajo["query_categoria"], seo_trabajo["titulo"])
         else:
-            cats_ronda = candidatos_cat + [("33742", "Organizadores para coche"), ("179697", "Otros accesorios para moto"), ("63693", "Otros accesorios interior coche")]
+            cats_ronda = candidatos_cat + [("63693", "Otros accesorios interior coche"), ("179697", "Otros accesorios para moto"), ("33742", "Organizadores para coche")]
             vistos_c = set()
             cats_unicas = []
             for c_id, c_nom in cats_ronda:
@@ -2427,7 +2416,7 @@ def agente_7_resumen_canales(producto, seo, item_id):
     canales_activos = [
         f"eBay ES + UE (Salida {nombre_pais})",
         "Mejor Oferta Automática" if producto["precio_venta"] >= 11.95 else "Precio Directo Rápido",
-        "Pack 10 Anuncios + Reel MP4 + Canva CSV"
+        "Pack 10 Anuncios + Reel MP4 enviado a Telegram"
     ]
     return ", ".join(canales_activos)
 
@@ -2490,7 +2479,6 @@ def ejecutar_intentos_publicacion(
     almacenes_bloqueados_politica,
     meta_subidas=1
 ):
-    """Publica exactamente 1 accesorio real ganador por ejecución probando hasta 40 alternativas si hace falta."""
     publicados_en_ronda = 0
     ultimo_error = ""
     detalle_fallo_diag = ""
@@ -2507,7 +2495,7 @@ def ejecutar_intentos_publicacion(
         if not error_ebay and item_id != "ERROR_EBAY":
             publicados_en_ronda += 1
             titulos_activos.append(seo["titulo"].lower())
-            agente_2_diseno_multimedia(cand)
+            agente_2_diseno_multimedia(cand, titulo_es=seo["titulo"])
             canales = agente_7_resumen_canales(cand, seo, item_id)
 
             nombre_alm = INFO_ALMACENES_UE.get(cand["almacen"], INFO_ALMACENES_UE["PL"])["nombre"]
@@ -2573,14 +2561,12 @@ def ejecutar_intentos_publicacion(
     return publicados_en_ronda, ultimo_error, detalle_fallo_diag, detener_todo
 
 if __name__ == "__main__":
-    print("=== ARRANCANDO EUROMOTOR HUB PRO: 1 ANUNCIO PERFECTO POR CICLO + ENVÍO CONTROLADO <=49€ ===")
+    print("=== ARRANCANDO EUROMOTOR HUB PRO: 1 ANUNCIO PERFECTO POR CICLO <=49€ ===")
 
-    # 1. Vigilancia obligatoria (0,00€): rotación rápida 10d + escudo CJ + pedidos + trackings + mensajes
-    skus_activos, titulos_activos, precios_activos, podados, ganadores, cupo_real, paises_probados, ship_profiles_probados = agente_6_datos_podar_catalogo()
+    skus_excluidos, titulos_activos, precios_activos, podados, ganadores, cupo_real, paises_probados, ship_profiles_probados = agente_6_datos_podar_catalogo()
     pedidos_nuevos, trackings_subidos = agente_4_pedidos_y_tracking_automatico()
     agente_5_atencion_clientes()
 
-    # 2. Publicación de 1 anuncio ganador por ciclo con 40 alternativas de respaldo
     if PAUSAR_PUBLICACIONES:
         print("⏸️ [Modo Solo Vigilancia] PAUSAR_PUBLICACIONES=True: 0€ gasto en anuncios nuevos.")
     elif cupo_real.get("qty_rem") == 0:
@@ -2602,13 +2588,13 @@ if __name__ == "__main__":
         almacenes_bloqueados_politica = set()
 
         candidatos_r1, resumen_radar = agente_1_cazar_candidatos_motor(
-            skus_activos,
+            skus_excluidos,
             titulos_activos,
             precios_activos,
             perfiles=perfiles,
             paises_probados=paises_probados,
             almacenes_excluidos=almacenes_bloqueados_politica,
-            max_candidatos=40
+            max_candidatos=35
         )
 
         publicados_total, ultimo_error, detalle_fallo_diag, detener_todo = ejecutar_intentos_publicacion(
@@ -2623,10 +2609,9 @@ if __name__ == "__main__":
             meta_subidas=meta_ciclo
         )
 
-        # Ronda 2 (Auto-Rescate): Si algún almacén fue vetado por política y aún no se ha publicado
         if publicados_total < meta_ciclo and not detener_todo and almacenes_bloqueados_politica:
             print(f"🔁 [Ronda 2 Auto-Rescate UE] Relanzando radar excluyendo {sorted(almacenes_bloqueados_politica)}...")
-            skus_vistos_r2 = list(set(skus_activos + [c["sku"] for c in candidatos_r1]))
+            skus_vistos_r2 = list(set(skus_excluidos + [c["sku"] for c in candidatos_r1]))
             candidatos_r2, resumen_radar_2 = agente_1_cazar_candidatos_motor(
                 skus_vistos_r2,
                 titulos_activos,
@@ -2634,7 +2619,7 @@ if __name__ == "__main__":
                 perfiles=perfiles,
                 paises_probados=paises_probados,
                 almacenes_excluidos=almacenes_bloqueados_politica,
-                max_candidatos=40
+                max_candidatos=35
             )
             resumen_radar = resumen_radar_2
             if candidatos_r2:
