@@ -57,7 +57,7 @@ PRECIO_MAXIMO_FLEXIBLE = 49.00    # Techo máximo mantenido en 49,00€
 
 # Almacenes UE seguros (DE excluida por normativa de envases LUCID)
 ALMACENES_UE_FUERA_ES = ["PL", "FR", "IT", "CZ", "NL", "BE"]
-ALMACENES_UE_PERMITIDOS = ["PL", "FR", "IT", "CZ", "NL", "BE", "ES"]
+ALMACENES_UE_PERMITIDOS = ["ES", "PL", "FR", "IT", "CZ", "NL", "BE"]
 INFO_ALMACENES_UE = {
     "ES": {"nombre": "España", "ubicacion": "Barcelona, España", "cp": "08001", "dispatch": 2},
     "FR": {"nombre": "Francia", "ubicacion": "París, Francia", "cp": None, "dispatch": 3},
@@ -98,22 +98,24 @@ PALABRAS_CONTENEDOR_GENERICO = {
     "cover", "covers", "pad", "pads", "tray", "trays", "drawer", "drawers"
 }
 
-# Bloqueo estricto SOLO de peligros reales, baterías de litio, piezas críticas, adultos y juguetes
+# Bloqueo estricto de peligros reales, rastreadores GPS, baterías de litio, piezas críticas, adultos y juguetes
 PALABRAS_PROHIBIDAS_SIEMPRE = {
     "toy", "toys", "doll", "plush", "stuffed", "teddy", "diecast", "miniature", "figurine",
     "condom", "condoms", "condomerie", "erotic", "adult", "sex",
-    "lithium", "powerbank", "knife", "knives", "blade",
-    "hammer", "breaker", "laser", "medical", "therapy", "supplement", "vitamin",
+    "gps", "tracker", "tracking", "locator", "localizador", "rastreador",
+    "lithium", "powerbank", "battery", "batteries", "bateria", "litio",
+    "knife", "knives", "blade", "navaja", "cuchillo",
+    "hammer", "breaker", "rompecristales", "escape", "rescue",
+    "laser", "medical", "therapy", "supplement", "vitamin", "medico", "terapia",
     "cream", "serum", "perfume", "cbd", "vape", "weapon", "gun",
-    "neodymium", "airbag", "xenon", "hid",
+    "neodymium", "neodimio", "airbag", "xenon", "hid",
     "obd", "obd2", "scanner", "diagnostic", "tpms", "inverter",
-    "booster", "jammer", "radar", "dashcam", "dvr", "carplay",
+    "booster", "starter", "jammer", "inhibidor", "radar", "dashcam", "dvr",
     "lego", "disney", "marvel", "pokemon", "nike", "adidas", "gucci", "rolex", "dyson",
-    "neodimio", "litio", "navaja", "cuchillo", "martillo", "rompecristales",
-    "inhibidor", "medico", "terapia", "aerosol", "inflamable", "peluche", "peluches", "juguete", "juguetes"
+    "aerosol", "inflamable", "peluche", "peluches", "juguete", "juguetes"
 }
 
-# Palabras de habitaciones/hogar/ropa/mascotas domésticas (para cazar cajas de casa con keyword stuffing "car")
+# Palabras de habitaciones/hogar/ropa/mascotas domésticas (caza cajas de casa con keyword stuffing "car")
 PALABRAS_HOGAR_ROPA = {
     "bedroom", "living", "closet", "wardrobe", "cabinet", "bookshelf", "shelves",
     "laundry", "clothes", "clothing", "underbed", "pantry", "fridge", "refrigerator",
@@ -198,7 +200,13 @@ def es_producto_repetido(titulo_candidato, lista_titulos_existentes):
     stop_words = {
         "para", "con", "sin", "por", "los", "las", "del", "una", "uno", "coche", "moto",
         "universal", "ajuste", "capas", "uds", "pack", "car", "auto", "motorcycle",
-        "vehicle", "accessories", "accessory", "for", "and", "the", "with", "mini", "negro"
+        "vehicle", "accessories", "accessory", "for", "and", "the", "with", "mini", "negro",
+        "accesorio", "accesorios", "protector", "resistente", "antideslizante", "impermeable",
+        "plegable", "ajustable", "vehiculo", "automovil", "motocicleta", "scooter",
+        "interior", "exterior", "delantero", "trasero", "color", "gris", "azul", "rojo",
+        "plata", "metal", "plastico", "silicona", "cuero", "piel", "alta", "calidad",
+        "facil", "instalacion", "rapida", "pieza", "piezas", "juego", "kit", "set",
+        "magnetico", "magnetica", "sujecion", "fuerte", "doble", "multifuncion"
     }
     palabras_cand = {
         w for w in re.findall(r"[a-z0-9]+", normalizar_texto_sin_tildes(titulo_candidato))
@@ -219,7 +227,7 @@ def es_producto_repetido(titulo_candidato, lista_titulos_existentes):
         if palabras_cand and palabras_ex:
             comunes_lex = palabras_cand.intersection(palabras_ex)
             ratio = len(comunes_lex) / min(len(palabras_cand), len(palabras_ex))
-            if len(comunes_lex) >= 3 and ratio >= 0.55:
+            if len(comunes_lex) >= 3 and ratio >= 0.65:
                 return True
 
     return False
@@ -516,6 +524,7 @@ def subir_fotos_a_ebay_eps(lista_urls):
     urls_ebay = []
     urls_respaldo = []
     ultimo_error_eps = ""
+    fallos_seguidos = 0
 
     for url in lista_urls[:8]:
         url_limpia = str(url or "").strip()
@@ -524,6 +533,9 @@ def subir_fotos_a_ebay_eps(lista_urls):
         urls_respaldo.append(url_limpia)
         if "ebayimg.com" in url_limpia:
             urls_ebay.append(url_limpia)
+            continue
+
+        if fallos_seguidos >= 2 and not urls_ebay:
             continue
 
         xml_eps = f"""<?xml version="1.0" encoding="utf-8"?>
@@ -536,9 +548,12 @@ def subir_fotos_a_ebay_eps(lista_urls):
             match_full = re.search(r"<FullURL>(https?://[^<]+)</FullURL>", res_eps)
             if match_full:
                 urls_ebay.append(match_full.group(1).strip())
+                fallos_seguidos = 0
             else:
+                fallos_seguidos += 1
                 ultimo_error_eps = extraer_errores_xml(res_eps)
         except Exception as e:
+            fallos_seguidos += 1
             ultimo_error_eps = str(e)
 
     if urls_ebay:
@@ -546,7 +561,7 @@ def subir_fotos_a_ebay_eps(lista_urls):
         return urls_ebay, urls_respaldo, True
 
     if ultimo_error_eps:
-        print(f"⚠️ [EPS eBay] No se alojaron en i.ebayimg.com ({ultimo_error_eps}); usando URLs directas.")
+        print(f"⚠️ [EPS eBay] Usando URLs directas HTTPS de CJ ({len(urls_respaldo)} fotos).")
     return urls_respaldo, urls_respaldo, False
 
 def enviar_telegram(texto, botones=None):
@@ -1141,11 +1156,11 @@ def es_categoria_oficial_motor(cat_cj):
     return any(ok in c for ok in ("automobile", "motorcycle", "automotive", "car ", "cars", "auto ", "vehicle", "scooter"))
 
 def evaluar_filtro_motor_ue(titulo_en, categoria_cj=""):
-    """Filtra accesorios de coche/moto con precisión quirúrgica y bloquea el Efecto Caja."""
+    """Filtra accesorios de coche/moto con precisión quirúrgica y bloquea GPS y Efecto Caja."""
     titulo_norm = normalizar_texto_sin_tildes(titulo_en)
     palabras_titulo = set(re.findall(r"[a-z0-9]+", titulo_norm))
 
-    # 1. Bloqueo de seguridad / prohibidos reales (sin falsos positivos en piezas normales)
+    # 1. Bloqueo de seguridad / GPS / prohibidos reales
     if "helmet" in palabras_titulo or "helmets" in palabras_titulo:
         accesorios_casco = {"lock", "net", "bag", "holder", "rack", "strap", "hook", "liner", "pad"}
         if len(palabras_titulo.intersection(accesorios_casco)) == 0:
@@ -1171,6 +1186,11 @@ def evaluar_filtro_motor_ue(titulo_en, categoria_cj=""):
     # debe mencionar explícitamente coche, moto o pieza de vehículo en el propio título.
     if es_contenedor_generico and not (tiene_ancla_vehiculo or tiene_pieza_motor or tiene_arquetipo):
         return False, "caja_o_contenedor_generico"
+
+    if len(palabras_titulo.intersection({"box", "boxes", "crate", "crates", "bin", "bins", "basket", "baskets", "container", "containers"})) > 0:
+        anclas_maletero = {"trunk", "boot", "backseat", "armrest", "console", "glove", "glovebox", "car", "auto", "vehicle", "motorcycle", "moto"}
+        if len(palabras_titulo.intersection(anclas_maletero)) == 0 or len(palabras_titulo.intersection({"stackable", "picnic", "home", "household", "books", "food"})) > 0:
+            return False, "caja_o_contenedor_generico"
 
     cat_es_motor = es_categoria_oficial_motor(categoria_cj)
     if not (cat_es_motor or tiene_ancla_vehiculo or tiene_pieza_motor or tiene_arquetipo):
@@ -1219,7 +1239,7 @@ def consultar_catalogo_cj_ue(pais, kw="", pagina=1, cat_id=""):
     productos_normalizados = []
     total_registros = 0
 
-    url_v2 = f"https://developers.cjdropshipping.com/api2.0/v1/product/listV2?countryCode={pais}&page={pagina}&size=100&isWarehouse=true"
+    url_v2 = f"https://developers.cjdropshipping.com/api2.0/v1/product/listV2?countryCode={pais}&page={pagina}&size=100"
     if cat_id:
         url_v2 += f"&categoryId={requests.utils.quote(cat_id)}"
     if kw:
@@ -1254,8 +1274,10 @@ def consultar_catalogo_cj_ue(pais, kw="", pagina=1, cat_id=""):
         if isinstance(data_v2.get("list"), list):
             productos_normalizados.extend(data_v2["list"])
 
-    if not productos_normalizados and not cat_id:
+    if not productos_normalizados:
         url_v1 = f"https://developers.cjdropshipping.com/api2.0/v1/product/list?countryCode={pais}&pageNum={pagina}&pageSize=100"
+        if cat_id:
+            url_v1 += f"&categoryId={requests.utils.quote(cat_id)}"
         if kw:
             url_v1 += f"&keyword={requests.utils.quote(kw)}"
         res_v1 = cj_request_seguro("GET", url_v1, reintentos=1)
@@ -1329,43 +1351,30 @@ def agente_1_cazar_candidatos_motor(
     perfiles=None,
     paises_probados=None,
     almacenes_excluidos=None,
-    max_candidatos=35
+    max_candidatos=40
 ):
     excluidos = set(almacenes_excluidos or [])
-
-    tiene_doble_politica = bool(perfiles and len(perfiles.get("all_shipping", [])) >= 2)
-    if not tiene_doble_politica and paises_probados and "ES" not in paises_probados:
-        excluidos.add("ES")
-
     paises_activos = [p for p in ALMACENES_UE_PERMITIDOS if p not in excluidos]
 
     orden_paises = []
     for p in (paises_probados or []):
         if p in paises_activos and p not in orden_paises:
             orden_paises.append(p)
-    for p in ALMACENES_UE_FUERA_ES:
+    for p in ALMACENES_UE_PERMITIDOS:
         if p in paises_activos and p not in orden_paises:
             orden_paises.append(p)
-    if "ES" in paises_activos and "ES" not in orden_paises:
-        orden_paises.append("ES")
 
     print(f"🔍 [Agente 1 - Motor UE] Escaneando almacenes: {', '.join(orden_paises)} (meta: hasta {max_candidatos} candidatos)...")
     cat_ids_motor = obtener_categorias_cj_motor()
     random.shuffle(cat_ids_motor)
 
     keywords_motor_nucleo = [
-        "car",
-        "motorcycle",
-        "auto",
-        "scooter",
-        "trunk organizer",
-        "seat cover",
-        "phone holder",
-        "sunshade",
-        "valve cap",
-        "key cover",
-        "microfiber",
-        "saddlebag"
+        "car", "motorcycle", "auto", "scooter",
+        "trunk organizer", "seat cover", "phone holder", "sunshade",
+        "valve cap", "key cover", "microfiber", "saddlebag",
+        "car brush", "car hook", "seat gap", "blind spot mirror",
+        "steering wheel", "car mat", "armrest", "wiper",
+        "motorcycle gloves", "handlebar", "kickstand", "car trash"
     ]
     random.shuffle(keywords_motor_nucleo)
 
@@ -1394,7 +1403,7 @@ def agente_1_cazar_candidatos_motor(
         for prod in productos_lista:
             if len(candidatos_ideales) >= max_candidatos or total_acumulados() >= max_candidatos + 15:
                 break
-            if sum(1 for c in candidatos_ideales if c["almacen"] == pais) >= 16:
+            if sum(1 for c in candidatos_ideales if c["almacen"] == pais) >= 18:
                 break
 
             pid = str(prod.get("pid") or "").strip()
@@ -1509,51 +1518,65 @@ def agente_1_cazar_candidatos_motor(
                 "gama": etiqueta_gama
             })
 
-    # Fase 1: Inventario real de cada almacén UE con stock (p.1 a p.4)
+    # Comprobar qué almacenes tienen inventario real en CJ
     almacenes_con_stock = []
+    lotes_iniciales = {}
     for pais in orden_paises:
+        stats["consultas_cj"] += 1
+        lote_p1, total_p1 = consultar_catalogo_cj_ue(pais, kw="", pagina=1)
+        if not lote_p1:
+            print(f"⚪ CJ Almacén {pais}: 0 productos en stock (omitido al instante).")
+            continue
+        almacenes_con_stock.append(pais)
+        lotes_iniciales[pais] = (lote_p1, total_p1)
+        print(f"🟢 CJ Almacén {pais}: activo con {total_p1} productos disponibles.")
+
+    # Fase 1 (PRIORITARIA): Categorías oficiales de Automoción y Moto en almacenes activos
+    for pais in almacenes_con_stock:
         if len(candidatos_ideales) >= max_candidatos:
             break
-        for pag in (1, 2, 3, 4):
+        for cid_cj in cat_ids_motor:
+            if len(candidatos_ideales) >= max_candidatos:
+                break
+            for pag_cat in (1, 2):
+                stats["consultas_cj"] += 1
+                lote_cat, _ = consultar_catalogo_cj_ue(pais, kw="", pagina=pag_cat, cat_id=cid_cj)
+                if not lote_cat:
+                    break
+                procesar_lote_productos(pais, lote_cat)
+                if len(lote_cat) < 100:
+                    break
+
+    # Fase 2: Búsqueda directa por 24 términos núcleo de coche y moto
+    for pais in almacenes_con_stock:
+        if len(candidatos_ideales) >= max_candidatos:
+            break
+        for kw in keywords_motor_nucleo:
             if len(candidatos_ideales) >= max_candidatos:
                 break
             stats["consultas_cj"] += 1
-            lote_pg, total_pg = consultar_catalogo_cj_ue(pais, kw="", pagina=pag)
-            if not lote_pg:
-                if pag == 1:
-                    print(f"⚪ CJ Almacén {pais}: 0 productos en stock (omitido al instante).")
+            lote_kw, _ = consultar_catalogo_cj_ue(pais, kw=kw, pagina=1)
+            if lote_kw:
+                procesar_lote_productos(pais, lote_kw)
+
+    # Fase 3: Barrido de inventario general del almacén (p.1 a p.6) para cazar accesorios sueltos
+    for pais in almacenes_con_stock:
+        if len(candidatos_ideales) >= max_candidatos:
+            break
+        for pag in (1, 2, 3, 4, 5, 6):
+            if len(candidatos_ideales) >= max_candidatos:
                 break
-            if pag == 1:
-                almacenes_con_stock.append(pais)
+            if pag == 1 and pais in lotes_iniciales:
+                lote_pg, total_pg = lotes_iniciales[pais]
+            else:
+                stats["consultas_cj"] += 1
+                lote_pg, total_pg = consultar_catalogo_cj_ue(pais, kw="", pagina=pag)
+            if not lote_pg:
+                break
             print(f"📦 CJ Almacén {pais} (inventario p.{pag}): {len(lote_pg)}/{total_pg} productos.")
             procesar_lote_productos(pais, lote_pg)
             if len(lote_pg) < 100:
                 break
-
-    # Fase 2: Categorías oficiales de Automoción y Moto en los almacenes con stock
-    for pais in almacenes_con_stock:
-        if len(candidatos_ideales) >= max_candidatos:
-            break
-        for cid_cj in cat_ids_motor[:12]:
-            if len(candidatos_ideales) >= max_candidatos:
-                break
-            stats["consultas_cj"] += 1
-            lote_cat, _ = consultar_catalogo_cj_ue(pais, kw="", pagina=1, cat_id=cid_cj)
-            if lote_cat:
-                procesar_lote_productos(pais, lote_cat)
-
-    # Fase 3: Búsqueda directa por términos núcleo de motor si aún faltan candidatos
-    if len(candidatos_ideales) < 10:
-        for pais in almacenes_con_stock:
-            if len(candidatos_ideales) >= max_candidatos:
-                break
-            for kw in keywords_motor_nucleo:
-                if len(candidatos_ideales) >= max_candidatos:
-                    break
-                stats["consultas_cj"] += 1
-                lote_kw, _ = consultar_catalogo_cj_ue(pais, kw=kw, pagina=1)
-                if lote_kw:
-                    procesar_lote_productos(pais, lote_kw)
 
     if muestras_vetadas:
         print(f"🧪 [Muestra descartada seguridad/hogar]: {' | '.join(muestras_vetadas)}")
@@ -1567,8 +1590,8 @@ def agente_1_cazar_candidatos_motor(
     )
     print(f"📊 [Resumen Radar CJ] {resumen_stats}")
 
-    ideales_ordenados = ordenar_candidatos_mix_inteligente(candidatos_ideales, precios_activos, paises_prioritarios=paises_probados or ALMACENES_UE_FUERA_ES)
-    viables_ordenados = ordenar_candidatos_mix_inteligente(candidatos_viables, precios_activos, paises_prioritarios=paises_probados or ALMACENES_UE_FUERA_ES) if candidatos_viables else []
+    ideales_ordenados = ordenar_candidatos_mix_inteligente(candidatos_ideales, precios_activos, paises_prioritarios=paises_probados or ALMACENES_UE_PERMITIDOS)
+    viables_ordenados = ordenar_candidatos_mix_inteligente(candidatos_viables, precios_activos, paises_prioritarios=paises_probados or ALMACENES_UE_PERMITIDOS) if candidatos_viables else []
     combinados = (ideales_ordenados + viables_ordenados)[:max_candidatos]
     return combinados, resumen_stats
 
@@ -1778,7 +1801,7 @@ def limpiar_texto_politica_ebay(texto):
         "garantia", "garantía", "garantizado", "warranty", "reembolso", "original",
         "oem", "genuine", "homologado", "homologada", "certificado", "certificada",
         "militar", "tactico", "táctico", "policia", "policía", "emergencia", "rescate",
-        "neodimio", "litio", "bateria", "batería", "laser", "láser",
+        "neodimio", "litio", "bateria", "batería", "laser", "láser", "gps", "rastreador",
         "xenon", "xenón", "radar", "inhibidor", "airbag", "hebilla", "rompecristales",
         "navaja", "cuchillo", "medico", "médico", "terapeutico", "terapéutico", "masaje",
         "bebe", "bebé", "infantil", "dropshipping", "ebay", "amazon", "aliexpress", "paypal", "whatsapp",
@@ -1790,6 +1813,8 @@ def limpiar_texto_politica_ebay(texto):
     ]
     for pv in palabras_vetadas_texto:
         t = re.sub(rf"\b{re.escape(pv)}\b", "", t, flags=re.IGNORECASE)
+    t = re.sub(r"\b(?:para|con|de|en)\s+(?:y|e|o|u)\b", "", t, flags=re.IGNORECASE)
+    t = re.sub(r"\b(?:y|e|o|u)\s+(?:para|con|de|en)\b", "", t, flags=re.IGNORECASE)
     t = re.sub(r"\b(?:con|de|en|para)\s+(?=[.,;:]|$)", "", t, flags=re.IGNORECASE)
     t = re.sub(r"[ \t]+", " ", t).strip()
     return t
@@ -1943,6 +1968,7 @@ def normalizar_seo_listing(seo_raw, producto, texto_limpio, modo_ultra_limpio=Fa
     defaults_seguros = {
         "Marca": "Sin marca",
         "Modelo": "Universal",
+        "Marca compatible": "Universal",
         "Tipo": "Accesorio para vehiculo",
         "Color": "Negro",
         "Material": "Polimero resistente"
@@ -2044,6 +2070,7 @@ Devuelve ÚNICAMENTE este JSON válido:
     "Color": "Negro",
     "Material": "Polimero resistente",
     "Modelo": "Universal",
+    "Marca compatible": "Universal",
     "Ubicación en el vehículo": "Interior"
   }}
 }}""",
@@ -2278,9 +2305,10 @@ def agente_3_publicar_tienda_europa(producto, perfiles, titulos_activos=None):
 
     texto_limpio = BeautifulSoup(producto["descripcion_en"], "html.parser").get_text(" ", strip=True)[:1000]
     rivales_txt = "\n".join([f"- {t}" for t in producto.get("titulos_rivales", [])]) or "Sin referencias previas"
+    activos_resumen = "\n".join([f"- {t}" for t in (titulos_activos or [])[:25]]) or "Ninguno"
 
     seo_raw = llamar_groq(
-        "Eres el Director de Producto y Copywriter Senior de EuroMotor Hub en eBay España, una tienda especializada EXCLUSIVAMENTE en accesorios, equipamiento y cuidado de coches, motos y scooters. Prohibido aprobar cajas plegables genéricas de hogar, cestas, bolsas multiusos o artículos que no hayan sido fabricados específicamente para coche o moto. Prohibido usar marcas registradas (BMW, Audi, Yamaha, Apple, iPhone, Samsung, MagSafe, etc.), palabras promocionales ('gratis', 'oferta', '100%', 'garantia', 'original', 'OEM', 'homologado'), palabras sensibles ('litio', 'batería', 'láser', 'emergencia', 'seguridad', 'militar') o URLs. Devuelve únicamente JSON válido.",
+        "Eres el Director de Producto y Copywriter Senior de EuroMotor Hub en eBay España, una tienda especializada EXCLUSIVAMENTE en accesorios, equipamiento y cuidado de coches, motos y scooters. Prohibido aprobar rastreadores GPS, cajas plegables genéricas de hogar, cestas o bolsas multiusos que no hayan sido fabricadas específicamente para coche o moto. Prohibido usar marcas registradas (BMW, Audi, Yamaha, Apple, iPhone, Samsung, MagSafe, etc.), palabras promocionales ('gratis', 'oferta', '100%', 'garantia', 'original', 'OEM', 'homologado'), palabras sensibles ('litio', 'batería', 'láser', 'gps', 'rastreador', 'emergencia', 'seguridad', 'militar') o URLs. Devuelve únicamente JSON válido.",
         f"""Analiza este producto y redacta una ficha comercial muy cuidada, persuasiva y detallada para conductores o motoristas en eBay España.
 
 Producto del proveedor: {producto['titulo_en']}
@@ -2288,13 +2316,16 @@ Detalles técnicos del proveedor: {texto_limpio}
 Títulos de referencia en eBay España:
 {rivales_txt}
 
+Anuncios YA ACTIVOS en nuestra tienda (no elijas productos repetidos ni títulos iguales):
+{activos_resumen}
+
 PASO 1 (FILTRO ESTRICTO DE TIENDA): Pon "es_accesorio_motor": false si el producto es:
-- Una caja plegable genérica, caja de almacenaje doméstico, cesta o bolsa multiusos que no esté diseñada específicamente para coche o moto.
+- Un rastreador GPS, localizador, caja plegable genérica, caja de almacenaje doméstico, cesta o bolsa multiusos que no esté diseñada específicamente para coche o moto.
 - Ropa, calzado, decoración, menaje de cocina, papelería, bricolaje general o juguete.
 Solo pon "es_accesorio_motor": true si es un accesorio, pieza o equipamiento específico de coche, moto o scooter.
 
 PASO 2 (REDACCIÓN COMERCIAL RICA Y SEGURA): Si es de motor ("es_accesorio_motor": true), redacta textos completos, claros y convincentes en español neutro sin marcas ni palabras prohibidas:
-- "titulo": título SEO natural de 52 a 72 caracteres indicando función, compatibilidad universal y color/material.
+- "titulo": título SEO natural de 52 a 72 caracteres indicando función exacta del accesorio, compatibilidad universal y color/material (distinto a los ya activos).
 - "subtitulo_gancho": 1 frase atractiva que resuma el beneficio principal para el vehículo.
 - "introduccion_persuasiva": párrafo completo de 3 a 4 líneas explicando qué problema resuelve en el coche o la moto, cómo mejora la comodidad o protección y por qué es práctico en el día a día.
 - "beneficios_clave": lista de exactamente 5 ventajas concretas y bien redactadas.
@@ -2325,6 +2356,7 @@ Devuelve este JSON exacto:
     "Color": "Negro",
     "Material": "Polimero resistente",
     "Modelo": "Universal",
+    "Marca compatible": "Universal",
     "Ubicación en el vehículo": "Interior"
   }}
 }}"""
@@ -2591,7 +2623,7 @@ if __name__ == "__main__":
             perfiles=perfiles,
             paises_probados=paises_probados,
             almacenes_excluidos=almacenes_bloqueados_politica,
-            max_candidatos=35
+            max_candidatos=40
         )
 
         publicados_total, ultimo_error, detalle_fallo_diag, detener_todo = ejecutar_intentos_publicacion(
@@ -2616,7 +2648,7 @@ if __name__ == "__main__":
                 perfiles=perfiles,
                 paises_probados=paises_probados,
                 almacenes_excluidos=almacenes_bloqueados_politica,
-                max_candidatos=35
+                max_candidatos=40
             )
             resumen_radar = resumen_radar_2
             if candidatos_r2:
