@@ -21,8 +21,8 @@ from io import BytesIO
 # INTERRUPTOR MAESTRO Y LÍMITES DE CUENTA PARTICULAR (EDITABLES EN 5 SEGUNDOS)
 # ==============================================================================
 PAUSAR_PUBLICACIONES = False      # False = Publica 1 accesorio ganador de motor por ejecución
-ANUNCIOS_POR_CICLO = 1            # Exactamente 1 anuncio publicado por ejecución (con hasta 35 alternativas de respaldo)
-MAX_ANUNCIOS_ACTIVOS = 25         # Techo simultáneo (con rotación 10d usa ~75 de los 150 gratis/mes)
+ANUNCIOS_POR_CICLO = 1            # Exactamente 1 anuncio publicado por ejecución (con hasta 40 alternativas de respaldo)
+MAX_ANUNCIOS_ACTIVOS = 25         # Techo simultáneo (con rotación 10d usa ~90 de los 150 gratis/mes)
 STOCK_POR_ANUNCIO = 1             # 1 ud. por anuncio: maximiza el límite de unidades de cuentas nuevas
 DIAS_PODA_SIN_VENTAS = 10         # Rotación rápida: si en 10 días no vende, libera hueco y mete otro producto
 MAX_RONDAS_REPARACION_IA = 3      # Intentos quirúrgicos de Groq por producto si eBay devuelve algún error
@@ -44,13 +44,15 @@ EBAY_STATIC_TOKEN = os.environ.get("EBAY_TOKEN", "").strip()
 EBAY_XML_URL = "https://api.ebay.com/ws/api.dll"
 EBAY_OAUTH_URL = "https://api.ebay.com/identity/v1/oauth2/token"
 
-# Blindaje financiero Particular (0,00€ inserción + Mini-Accesorios + Techo 49,00€)
+# Blindaje financiero Particular (0,00€ inserción + Control de Envío CJ + Techo 49,00€)
 TARIFA_INSERCION_EBAY = 0.00      # Cuenta Particular: 0,00€ (verificado antes de publicar con VerifyAddFixedPriceItem)
 TASA_PROMO_EBAY = 0.025           # Colchón de seguridad del 2.5% para margen extra o futuras campañas
 COLCHON_SEGURIDAD_ENVIO = 0.55    # Margen extra ante variaciones de tarifa postal
 ENVIO_RESPALDO_CONSERVADOR = 4.20 # Si CJ no devuelve tarifa exacta, asume 4.20€
-BENEFICIO_MINIMO_OBJETIVO = 1.60  # Suelo mínimo estándar (en mini-accesorios baja a 1,15€ para precios gancho)
-MARGEN_PROPORCIONAL_COSTE = 0.22  # 22% mínimo sobre coste total CJ+envío para productos medianos/altos
+ENVIO_MAXIMO_IDEAL = 6.90         # Evita productos con envíos desproporcionados (ej. 10,28€ en packs ligeros)
+ENVIO_MAXIMO_RESPALDO = 8.90      # Tope de rescate si no hubiera suficientes candidatos con envío <= 6,90€
+BENEFICIO_MINIMO_OBJETIVO = 1.85  # Suelo mínimo estándar (en mini-accesorios baja a 1,20€ para precios gancho)
+MARGEN_PROPORCIONAL_COSTE = 0.25  # 25% mínimo sobre coste total CJ+envío para productos medianos/altos
 PRECIO_MAXIMO_IDEAL = 27.95       # Rango dulce de compra impulsiva en accesorios de coche/moto
 PRECIO_MAXIMO_FLEXIBLE = 49.00    # Techo máximo mantenido en 49,00€ para kits completos, alforjas o fundas
 
@@ -671,14 +673,14 @@ def espiar_competencia_ebay_es(query_busqueda):
     return None
 
 def calcular_economia_blindada(coste_prod_real, envio_real_ue, mediana_competencia=None):
-    """Fija precio .95€ con soporte para mini-accesorios económicos (suelo 1,15€) y gama media/alta hasta 49,00€."""
+    """Fija precio .95€ competitivo frente a rivales UE, con soporte mini-accesorios y margen sano hasta 49,00€."""
     envio_asegurado = round(envio_real_ue + COLCHON_SEGURIDAD_ENVIO, 2)
     coste_total_cj = round(coste_prod_real + envio_asegurado, 2)
     tasa_total_ebay = (0.115 + TASA_PROMO_EBAY) * 1.21
     fijo_ebay = 0.35 * 1.21
 
-    # En mini-accesorios (coste CJ <= 2,20€) permite beneficio limpio desde 1,15€ para sacar precios gancho muy competitivos
-    suelo_beneficio = 1.15 if coste_prod_real <= 2.20 else BENEFICIO_MINIMO_OBJETIVO
+    # En mini-accesorios (coste CJ <= 2,20€) permite beneficio limpio desde 1,20€ para precios gancho
+    suelo_beneficio = 1.20 if coste_prod_real <= 2.20 else BENEFICIO_MINIMO_OBJETIVO
     beneficio_objetivo = max(suelo_beneficio, round(coste_total_cj * MARGEN_PROPORCIONAL_COSTE, 2))
     precio_bruto = (coste_total_cj + fijo_ebay + TARIFA_INSERCION_EBAY + beneficio_objetivo) / (1.0 - tasa_total_ebay)
     precio_minimo_psicologico = math.floor(precio_bruto) + 0.95
@@ -1253,13 +1255,24 @@ def consultar_catalogo_cj_ue(pais, kw="", pagina=1, cat_id=""):
     return productos_normalizados, total_registros
 
 def calcular_score_oportunidad(cand, prio_set, precios_activos=None):
-    """Puntúa margen limpio, baja competencia, demanda real y variedad de gama (mini-accesorios + gama media/alta)."""
+    """Puntúa margen limpio, ventaja real de precio frente a rivales UE, demanda y variedad de gama."""
     score = 0.0
-    score += cand["beneficio_neto"] * 4.2
+    score += cand["beneficio_neto"] * 4.5
+
+    # Premia fuertemente ser más barato que la mediana UE y penaliza salir por encima
     if cand["mediana_comp"] is None:
-        score += 7.5
-    elif cand["ventaja_precio"] > 0:
-        score += min(cand["ventaja_precio"] * 2.5, 10.0)
+        score += 7.0
+    elif cand["ventaja_precio"] >= 0:
+        score += 6.0 + min(cand["ventaja_precio"] * 2.8, 12.0)
+    else:
+        score -= min(abs(cand["ventaja_precio"]) * 2.5, 10.0)
+
+    # Premia envíos económicos y proporcionales
+    if cand["envio_real_ue"] <= 4.80:
+        score += 4.5
+    elif cand["envio_real_ue"] <= ENVIO_MAXIMO_IDEAL:
+        score += 2.0
+
     score += min(math.log1p(max(0, cand["listed_num"])) * 2.0, 12.0)
     if cand["almacen"] in prio_set:
         score += 4.0
@@ -1272,16 +1285,16 @@ def calcular_score_oportunidad(cand, prio_set, precios_activos=None):
 
     pvp = cand["precio_venta"]
     if pvp <= 15.95 and num_eco <= min(num_norm, num_prem) + 1:
-        score += 6.5
+        score += 7.5
     elif 15.95 < pvp <= PRECIO_MAXIMO_IDEAL and num_norm <= min(num_eco, num_prem) + 1:
-        score += 5.5
+        score += 6.0
     elif pvp > PRECIO_MAXIMO_IDEAL and num_prem <= min(num_eco, num_norm):
-        score += 5.0
+        score += 4.5
 
     return round(score, 2)
 
 def ordenar_candidatos_mix_inteligente(candidatos, precios_activos, paises_prioritarios=None):
-    """Coloca el candidato con mejor margen, menor competencia y mayor variedad como #1 absoluto."""
+    """Coloca el candidato con mejor margen, mejor precio vs rivales y mayor variedad como #1 absoluto."""
     prio_set = set(paises_prioritarios or ALMACENES_UE_FUERA_ES)
     for c in candidatos:
         c["score_oportunidad"] = calcular_score_oportunidad(c, prio_set, precios_activos)
@@ -1302,7 +1315,7 @@ def agente_1_cazar_candidatos_motor(
     perfiles=None,
     paises_probados=None,
     almacenes_excluidos=None,
-    max_candidatos=35
+    max_candidatos=40
 ):
     excluidos = set(almacenes_excluidos or [])
 
@@ -1373,7 +1386,8 @@ def agente_1_cazar_candidatos_motor(
     ]
     random.shuffle(subnichos_motor_kw)
 
-    candidatos = []
+    candidatos_ideales = []
+    candidatos_respaldo = []
     vistos = set(skus_excluidos)
     titulos_referencia = list(titulos_excluidos)
     stats = {
@@ -1384,14 +1398,20 @@ def agente_1_cazar_candidatos_motor(
         "duplicados": 0,
         "precio_fuera": 0,
         "calidad_fotos": 0,
+        "envio_caro": 0,
         "margen_bajo": 0,
         "caro_vs_ebay": 0
     }
     muestras_vetadas = []
 
+    def total_acumulados():
+        return len(candidatos_ideales) + len(candidatos_respaldo)
+
     def procesar_lote_productos(pais, productos_lista):
         for prod in productos_lista:
-            if len(candidatos) >= max_candidatos or sum(1 for c in candidatos if c["almacen"] == pais) >= 16:
+            if len(candidatos_ideales) >= max_candidatos or total_acumulados() >= max_candidatos + 12:
+                break
+            if sum(1 for c in candidatos_ideales if c["almacen"] == pais) >= 18:
                 break
 
             pid = str(prod.get("pid") or "").strip()
@@ -1448,8 +1468,14 @@ def agente_1_cazar_candidatos_motor(
             tarifas_validas = [t for t in (envio_es, envio_fr) if t is not None]
             envio_real_ue = max(tarifas_validas) if tarifas_validas else ENVIO_RESPALDO_CONSERVADOR
 
+            # Filtra envíos desproporcionados (guardando entre 6,90€ y 8,90€ solo como red de seguridad)
+            tope_envio_permitido = ENVIO_MAXIMO_RESPALDO if coste_prod_real >= 12.00 else ENVIO_MAXIMO_IDEAL
+            if envio_real_ue > tope_envio_permitido:
+                stats["envio_caro"] += 1
+                continue
+
             eco_base = calcular_economia_blindada(coste_prod_real, envio_real_ue, None)
-            suelo_min_aceptado = 1.10 if coste_prod_real <= 2.20 else 1.50
+            suelo_min_aceptado = 1.15 if coste_prod_real <= 2.20 else 1.70
             if eco_base["precio_minimo"] > PRECIO_MAXIMO_FLEXIBLE or eco_base["beneficio_neto"] < suelo_min_aceptado:
                 stats["margen_bajo"] += 1
                 continue
@@ -1458,7 +1484,7 @@ def agente_1_cazar_candidatos_motor(
             mediana_comp = comp["mediana"] if comp else None
             titulos_rivales = comp["titulos_top"] if comp else []
 
-            if mediana_comp and eco_base["precio_minimo"] > mediana_comp + 6.00:
+            if mediana_comp and eco_base["precio_minimo"] > mediana_comp + 4.50:
                 stats["caro_vs_ebay"] += 1
                 continue
 
@@ -1466,9 +1492,16 @@ def agente_1_cazar_candidatos_motor(
             ventaja_precio = round((mediana_comp - eco["precio_venta"]), 2) if mediana_comp else 0.0
             etiqueta_gama = "Mini-Accesorio" if eco["precio_venta"] <= 15.95 else ("Normal" if eco["precio_venta"] <= PRECIO_MAXIMO_IDEAL else "Premium <=49€")
 
-            print(f"✅ [Candidato Motor {etiqueta_gama} #{len(candidatos)+1}] ({pais}) {titulo_en[:46]} | PVP: {eco['precio_venta']}€ (+{eco['beneficio_neto']}€)")
+            es_ideal = (envio_real_ue <= ENVIO_MAXIMO_IDEAL) and (mediana_comp is None or eco["precio_venta"] <= mediana_comp + 2.50)
+            destino_lista = candidatos_ideales if es_ideal else candidatos_respaldo
+            marca_nivel = "Ideal" if es_ideal else "Respaldo"
+
+            print(
+                f"✅ [Candidato {marca_nivel} {etiqueta_gama} #{len(destino_lista)+1}] ({pais}) {titulo_en[:44]} | "
+                f"PVP: {eco['precio_venta']}€ (Envío {envio_real_ue}€ | +{eco['beneficio_neto']}€)"
+            )
             titulos_referencia.append(titulo_en)
-            candidatos.append({
+            destino_lista.append({
                 "sku": pid,
                 "vid": vid,
                 "almacen": pais,
@@ -1496,7 +1529,7 @@ def agente_1_cazar_candidatos_motor(
     # Fase 1: Comprobar almacenes con stock real en CJ (saltando almacenes a 0 al instante)
     almacenes_con_stock = []
     for pais in orden_paises:
-        if len(candidatos) >= max_candidatos:
+        if len(candidatos_ideales) >= max_candidatos:
             break
         stats["consultas_cj"] += 1
         lote_p1, total_p1 = consultar_catalogo_cj_ue(pais, kw="", pagina=1)
@@ -1509,10 +1542,10 @@ def agente_1_cazar_candidatos_motor(
 
     # Fase 2: Barrer las categorías oficiales de Automoción y Moto en los almacenes con stock
     for pais in almacenes_con_stock:
-        if len(candidatos) >= max_candidatos:
+        if len(candidatos_ideales) >= max_candidatos:
             break
         for cid_cj in cat_ids_motor:
-            if len(candidatos) >= max_candidatos or sum(1 for c in candidatos if c["almacen"] == pais) >= 16:
+            if len(candidatos_ideales) >= max_candidatos or sum(1 for c in candidatos_ideales if c["almacen"] == pais) >= 18:
                 break
             stats["consultas_cj"] += 1
             lote_cat, _ = consultar_catalogo_cj_ue(pais, kw="", pagina=1, cat_id=cid_cj)
@@ -1522,10 +1555,10 @@ def agente_1_cazar_candidatos_motor(
 
     # Fase 3: Barrido de 40 subnichos (mini-accesorios + interior coche + moto)
     for pais in almacenes_con_stock:
-        if len(candidatos) >= max_candidatos:
+        if len(candidatos_ideales) >= max_candidatos:
             break
         for kw in subnichos_motor_kw:
-            if len(candidatos) >= max_candidatos or sum(1 for c in candidatos if c["almacen"] == pais) >= 16:
+            if len(candidatos_ideales) >= max_candidatos or sum(1 for c in candidatos_ideales if c["almacen"] == pais) >= 18:
                 break
             stats["consultas_cj"] += 1
             lote_kw, _ = consultar_catalogo_cj_ue(pais, kw=kw, pagina=1)
@@ -1533,11 +1566,11 @@ def agente_1_cazar_candidatos_motor(
                 print(f"📦 CJ Almacén {pais} (kw='{kw}'): {len(lote_kw)} productos.")
                 procesar_lote_productos(pais, lote_kw)
 
-    # Fase 4 (Red de seguridad extra): Paginación profunda p.2..p.5 si aún quedan pocos candidatos
-    if len(candidatos) < 12:
+    # Fase 4 (Red de seguridad extra): Paginación profunda p.2..p.5 si aún quedan pocos candidatos ideales
+    if len(candidatos_ideales) < 12:
         for pais in almacenes_con_stock:
             for pag in (2, 3, 4, 5):
-                if len(candidatos) >= max_candidatos:
+                if len(candidatos_ideales) >= max_candidatos:
                     break
                 stats["consultas_cj"] += 1
                 lote_pg, _ = consultar_catalogo_cj_ue(pais, kw="", pagina=pag)
@@ -1552,13 +1585,16 @@ def agente_1_cazar_candidatos_motor(
     resumen_stats = (
         f"Consultas UE: {stats['consultas_cj']} | Revisados: {stats['revisados']} | "
         f"SinMotor: {stats['sin_motor']} | VetoSeg/Hogar: {stats['veto_seg']} | "
-        f"Repetidos: {stats['duplicados']} | Precio/Fotos: {stats['precio_fuera'] + stats['calidad_fotos']} | "
+        f"Repetidos: {stats['duplicados']} | EnvíoCaro: {stats['envio_caro']} | "
+        f"Precio/Fotos: {stats['precio_fuera'] + stats['calidad_fotos']} | "
         f"Margen/Rival: {stats['margen_bajo'] + stats['caro_vs_ebay']}"
     )
     print(f"📊 [Resumen Radar CJ] {resumen_stats}")
 
-    candidatos_ordenados = ordenar_candidatos_mix_inteligente(candidatos, precios_activos, paises_prioritarios=paises_probados or ALMACENES_UE_FUERA_ES)
-    return candidatos_ordenados, resumen_stats
+    ideales_ordenados = ordenar_candidatos_mix_inteligente(candidatos_ideales, precios_activos, paises_prioritarios=paises_probados or ALMACENES_UE_FUERA_ES)
+    respaldo_ordenados = ordenar_candidatos_mix_inteligente(candidatos_respaldo, precios_activos, paises_prioritarios=paises_probados or ALMACENES_UE_FUERA_ES) if candidatos_respaldo else []
+    combinados = (ideales_ordenados + respaldo_ordenados)[:max_candidatos]
+    return combinados, resumen_stats
 
 # ==============================================================================
 # AGENTE 2 (DISEÑO): 10 Imágenes + Vídeo Vertical .MP4 (Reels/TikTok) + CSV Canva
@@ -2454,7 +2490,7 @@ def ejecutar_intentos_publicacion(
     almacenes_bloqueados_politica,
     meta_subidas=1
 ):
-    """Publica exactamente 1 accesorio real ganador por ejecución probando hasta 35 alternativas si hace falta."""
+    """Publica exactamente 1 accesorio real ganador por ejecución probando hasta 40 alternativas si hace falta."""
     publicados_en_ronda = 0
     ultimo_error = ""
     detalle_fallo_diag = ""
@@ -2476,7 +2512,16 @@ def ejecutar_intentos_publicacion(
 
             nombre_alm = INFO_ALMACENES_UE.get(cand["almacen"], INFO_ALMACENES_UE["PL"])["nombre"]
             texto_ganadores = ", ".join(ganadores[:3]) if ganadores else "Calentando primeras ventas"
-            txt_comp = f"{cand['mediana_comp']}€ (-{cand['ventaja_precio']}€ vs rivales UE)" if cand.get("mediana_comp") else "Sin rivales directos UE (+extra margen)"
+
+            if cand.get("mediana_comp"):
+                dif_rival = round(abs(cand["ventaja_precio"]), 2)
+                if cand["ventaja_precio"] >= 0:
+                    txt_comp = f"{cand['mediana_comp']}€ ({dif_rival}€ más barato que rivales UE)"
+                else:
+                    txt_comp = f"{cand['mediana_comp']}€ (+{dif_rival}€ vs rivales UE)"
+            else:
+                txt_comp = "Sin rivales directos UE (+extra margen)"
+
             txt_oferta = f"Auto-oferta desde {cand['oferta_autoaceptar']}€" if cand["precio_venta"] >= 11.95 else "Precio directo gancho"
             total_tras_subida = len(titulos_activos)
             badge_ia = "\n🩺 Auto-reparado por Cirujano IA Groq para pasar filtro eBay" if reparado_ia else ""
@@ -2528,14 +2573,14 @@ def ejecutar_intentos_publicacion(
     return publicados_en_ronda, ultimo_error, detalle_fallo_diag, detener_todo
 
 if __name__ == "__main__":
-    print("=== ARRANCANDO EUROMOTOR HUB PRO: 1 ANUNCIO PERFECTO POR CICLO + VARIEDAD TOTAL <=49€ ===")
+    print("=== ARRANCANDO EUROMOTOR HUB PRO: 1 ANUNCIO PERFECTO POR CICLO + ENVÍO CONTROLADO <=49€ ===")
 
     # 1. Vigilancia obligatoria (0,00€): rotación rápida 10d + escudo CJ + pedidos + trackings + mensajes
     skus_activos, titulos_activos, precios_activos, podados, ganadores, cupo_real, paises_probados, ship_profiles_probados = agente_6_datos_podar_catalogo()
     pedidos_nuevos, trackings_subidos = agente_4_pedidos_y_tracking_automatico()
     agente_5_atencion_clientes()
 
-    # 2. Publicación de 1 anuncio ganador por ciclo con 35 alternativas de respaldo
+    # 2. Publicación de 1 anuncio ganador por ciclo con 40 alternativas de respaldo
     if PAUSAR_PUBLICACIONES:
         print("⏸️ [Modo Solo Vigilancia] PAUSAR_PUBLICACIONES=True: 0€ gasto en anuncios nuevos.")
     elif cupo_real.get("qty_rem") == 0:
@@ -2563,7 +2608,7 @@ if __name__ == "__main__":
             perfiles=perfiles,
             paises_probados=paises_probados,
             almacenes_excluidos=almacenes_bloqueados_politica,
-            max_candidatos=35
+            max_candidatos=40
         )
 
         publicados_total, ultimo_error, detalle_fallo_diag, detener_todo = ejecutar_intentos_publicacion(
@@ -2589,7 +2634,7 @@ if __name__ == "__main__":
                 perfiles=perfiles,
                 paises_probados=paises_probados,
                 almacenes_excluidos=almacenes_bloqueados_politica,
-                max_candidatos=35
+                max_candidatos=40
             )
             resumen_radar = resumen_radar_2
             if candidatos_r2:
